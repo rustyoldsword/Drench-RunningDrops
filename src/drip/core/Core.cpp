@@ -397,6 +397,10 @@ namespace
         {
             if (!mode || !Find(mode)) return false;
             if (!DS::Gate::Allowed(mode)) return false;  // Drench: switched off in Drench's menu, or the player is not managed
+            // Drench: one waiting start per mode. A mode's Idle runs every frame until it is active, so while the surfaces were still being
+            // captured (about a second) it queued the same start again and again; each later one restarted the mode, and the water of a soak,
+            // taken by the first start, was gone (game log 2026-11-26: four starts after a swim, then "Rain: stopped after 1 s", no drops).
+            if (std::ranges::any_of(g_pending, [&](const Request& r) { return r.name == mode; })) return true;
             if (g_pending.empty()) g_prepStarted = std::chrono::steady_clock::now();
             g_pending.push_back({ mode, variant });
             return true;
@@ -536,7 +540,12 @@ namespace
             if (st.prep == Prep::Capturing) {
                 auto data = DS::Body::Get(id);
                 if (data && data != st.before) {
-                    st.build = std::async(std::launch::async, [id, data] { return DS::Field::Get(id).Build(data); });
+                    // Drench: the worker must not drop the last reference to a capture (it holds the player's live 3D): its copy is retired too
+                    st.build = std::async(std::launch::async, [id, data]() mutable {
+                        const bool built = DS::Field::Get(id).Build(data);
+                        DS::Field::Get(id).Retire(std::move(data));
+                        return built;
+                    });
                     st.prep = Prep::Building;
                 } else if (waited > 1.5 && !data) {
                     FailSurface(id, "no capture arrived");
@@ -545,7 +554,9 @@ namespace
                 }
             } else if (st.prep == Prep::Building) {
                 if (st.build.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                    if (!st.build.get()) {
+                    const bool built = st.build.get();
+                    DS::Field::Get(id).ReleaseRetired();  // Drench: on the main thread, where the 3D may be let go
+                    if (!built) {
                         FailSurface(id, "the field could not be built");
                     } else {
                         const int state = Tex::Start(id);
@@ -997,6 +1008,13 @@ namespace DS::Core
         }
         DS::World::Tick(dt);
 
+        for (int s = 0; s < DS::Surface::Count; ++s) {
+            const auto normalSpace = DS::Spike::TextureNormalSpace(s);
+            const bool tangentGloss = normalSpace == DS::Surface::NormalSpace::Tangent && DS::Params::Get().specMaps;
+            DS::Film::SetNormalSpace(s, normalSpace, tangentGloss);
+            DS::Film::SetGlossCompensation(s, (tangentGloss || DS::Spike::TextureSpecRunning(s)) && !DS::Spike::TexturePremultiplied(s));
+        }
+
         const auto modesStart = std::chrono::steady_clock::now();
         for (int s = 0; s < DS::Surface::Count; ++s) {
             if (Ready(s)) DS::Film::BeginFrame(s);
@@ -1025,10 +1043,8 @@ namespace DS::Core
         DS::Spike::TextureSetSpecMaps(DS::Params::Get().normalMaps && DS::Params::Get().specMaps);
         DS::Spike::TextureSetPremultiplied(DS::Params::Get().premultiplied);
         for (int s = 0; s < DS::Surface::Count; ++s) DS::Film::SetPremultiplied(s, DS::Spike::TexturePremultiplied(s));
-        for (int s = 0; s < DS::Surface::Count; ++s) DS::Film::SetGlossCompensation(s, DS::Spike::TextureSpecRunning(s) && !DS::Spike::TexturePremultiplied(s));
         DS::Spike::TextureSetRefraction(DS::Params::Get().refraction);
         DS::Spike::TextureSetDecal(DS::Params::Get().overlayDecal);
-        DS::Film::SetNormalMapsEnabled(DS::Params::Get().normalMaps);
         DS::Film::SetSpecMapsEnabled(DS::Params::Get().normalMaps && DS::Params::Get().specMaps);
         DS::Film::SetWetDetail(DS::Params::Get().wetDetail, DS::Params::Get().wetDetailBump);
         for (int s = 0; s < DS::Surface::Count; ++s) {

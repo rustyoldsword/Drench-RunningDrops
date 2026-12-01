@@ -1,6 +1,7 @@
 #include "Arousal.h"
 #include "Devious.h"
 #include "Heat.h"
+#include "Towels.h"
 #include "Manager.h"
 #include "Mdnm.h"
 #include "Menu.h"
@@ -59,6 +60,7 @@ namespace
 			OStim::Init();
 			Devious::Init();
 			Heat::Refresh();
+			Towels::Refresh();
 			Manager::Get().Init();
 			if (g_predecessorLoaded) {
 				Status::conflict = "Drench: disable WetFunction NG, both paint the same skin";

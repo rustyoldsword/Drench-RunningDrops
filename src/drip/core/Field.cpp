@@ -322,6 +322,11 @@ namespace DS::Field
                 td.a[k] = i00 * j0[k] + i01 * j1[k];
                 td.a[3 + k] = i01 * j0[k] + i11 * j1[k];
             }
+            const float tangentLength = std::sqrt(a);
+            const float bitangentLength = std::sqrt(det2 / a);
+            td.tangentGradient[0] = 1.0f / tangentLength;
+            td.tangentGradient[1] = -bb / (a * bitangentLength);
+            td.tangentGradient[2] = 1.0f / bitangentLength;
             td.valid = true;
         }
         s.zMin = zMin;
@@ -336,6 +341,7 @@ namespace DS::Field
         for (int i = 0; i < 2; ++i) Morph(s.keep, false, &covered);
         s.boneG.assign(static_cast<std::size_t>(b.boneCount) * 3, 0.0f);
         s.ready = true;
+        Retire(std::move(m_body));  // Drench: Build runs on a worker; the old capture's 3D references go on the main thread
         m_body = std::move(s.body);
         m_triId = std::move(s.triId);
         m_padTri = std::move(s.padTri);
@@ -355,6 +361,23 @@ namespace DS::Field
         const auto twins = std::ranges::count_if(m_twin, [](std::int32_t t) { return t >= 0; });
         logger::info("Field {}: built {} triangles, z {:.1f}..{:.1f}, {} edge pixels with a twin across a seam", DS::Surface::Name(m_body->surface), m_tri.size(), m_zMin, m_zMax, twins);
         return true;
+    }
+
+    void Instance::Retire(std::shared_ptr<const Body::Static> body)
+    {
+        if (!body) return;
+        std::scoped_lock lock(m_retiredLock);
+        m_retired.push_back(std::move(body));
+    }
+
+    void Instance::ReleaseRetired()
+    {
+        std::vector<std::shared_ptr<const Body::Static>> retired;
+        {
+            std::scoped_lock lock(m_retiredLock);
+            retired.swap(m_retired);
+        }
+        // dropped here, on the caller's (main) thread
     }
 
 #ifndef DRIPSIM_PREVIEW
@@ -556,6 +579,7 @@ namespace DS::Field
 
     void Instance::Update()
     {
+        ReleaseRetired();  // Drench: main thread
         if (!Alive()) return;
         m_worldValid = false;
         const auto& b = *m_body;

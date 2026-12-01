@@ -71,8 +71,11 @@ namespace Drench
 		float        rateActivity{ 0.0f };  // stamina, magicka, movement, work
 		float        rateWeather{ 0.0f };
 		float        rateHeat{ 0.0f };  // drying next to a fire
+		float        rateTowel{ 0.0f };  // drying in a towel
 		float        rateArousal{ 0.0f };
 		float        waterFloor{ 0.0f };  // wetness the water the actor stands in keeps up
+		float        cold{ 0.0f };        // 0..1 how cold the air is (Inputs::cold)
+		bool         wetByWeather{ false };  // this update the falling rain or snow wets more than the body sweats
 		std::int32_t arousal{ -1 };
 		Weather      weather{ Weather::None };
 		float        sexRate{ 0.0f };
@@ -96,7 +99,15 @@ namespace Drench
 		bool         nearHeat{ false };
 		std::int32_t arousal{ -1 };  // -1 = no arousal framework
 		bool         genitalsBlocked{ false };  // chastity belt or cage
+		float        cold{ 0.0f };  // 0..1 how cold the air is: ColdFromAmbient / ColdFromWeather; holds the sweat back
+		bool         towel{ false };  // wears a towel (the Towels mod): dries at fTowelDrying more
 	};
+
+	// 0..1 cold from a Survival Mode Improved ambient temperature (SMI_CurrentAmbientTemp, 0 warm .. 1000; region,
+	// weather and night add up): 0 up to fColdAmbientMild, 1 from fColdAmbientFreezing.
+	float ColdFromAmbient(float a_ambient, const Config& a_config);
+	// 0..1 cold without a survival mod: falling snow, blended while one weather fades into another.
+	float ColdFromWeather(Weather a_weather, Weather a_outgoing, float a_weatherPct);
 
 	// Starts (or restarts) tracking. a_random is 0..1 and only used for the first-start bonus.
 	// Returns the game hours the caller adds to the first update (the first-start head start, else 0).

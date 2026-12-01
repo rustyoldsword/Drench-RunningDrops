@@ -9,6 +9,7 @@
 	X(Wetness, fWetnessCap, 10.0f)              \
 	X(Wetness, fWetnessForce, -1.0f)            \
 	X(Wetness, fLateSweat, 0.1f)                \
+	X(Wetness, fDryingMult, 1.0f)               \
 	X(Sources, fGenerateStamina, 1.5f)          \
 	X(Sources, fGenerateMagicka, 2.0f)          \
 	X(Sources, fGenerateSprinting, 1.0f)        \
@@ -28,6 +29,10 @@
 	X(Water, fWaterFullDepth, 0.7f)             \
 	X(Heat, fHeatDrying, 4.0f)                  \
 	X(Heat, fHeatRange, 400.0f)                 \
+	X(Towel, fTowelDrying, 180.0f)              \
+	X(Cold, fColdSweatMult, 0.5f)               \
+	X(Cold, fColdAmbientMild, 150.0f)           \
+	X(Cold, fColdAmbientFreezing, 450.0f)       \
 	X(Bathing, fBathingWetness, 8.0f)           \
 	X(Bathing, fBathingDuration, 2.0f)          \
 	X(Arousal, fGenerateArousal, 1.5f)          \
@@ -68,7 +73,10 @@
 	X(Heat, bHeatDrying, true)                  \
 	X(Heat, bHeatSunHelm, true)                 \
 	X(Heat, bHeatSurvivalMode, true)            \
+	X(Cold, bColdEnabled, true)                 \
+	X(Cold, bColdSurvival, true)                \
 	X(Bathing, bBathingSoak, true)              \
+	X(Towel, bTowelDrying, true)                \
 	X(Widget, bWidgetEnabled, true)             \
 	X(Widget, bWidgetAlways, false)             \
 	X(SexLab, bSexLabEnabled, true)             \

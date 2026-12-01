@@ -22,7 +22,7 @@ namespace DS::Params
         const DripSim::Ini ini("Drench\\Drips");  // Drench: Data\SKSE\Plugins\Drench\Drips.ini
         Values values;
         values.enabled = ini.Bool("Enabled", true);
-        values.normalMaps = ini.Bool("NormalMaps", false);
+        values.normalMaps = ini.Bool("NormalMaps", true);
         values.specMaps = ini.Bool("SpecMaps", true);
         values.reloadKey = ini.Bool("ReloadKey", true);
         values.debugKeys = ini.Bool("DebugKeys", false);

@@ -2,6 +2,8 @@
 // Copyright (C) 2026 AntiArc. This program is free software: see the LICENSE file (GNU GPL version 3 or later). It comes with NO WARRANTY.
 #pragma once
 
+#include "Surfaces.h"
+
 // Engine access (hooks, keys, owned textures, surface capture) and the debug probes that proved it (see docs/spikes.md).
 namespace DS::Spike
 {
@@ -24,6 +26,8 @@ namespace DS::Spike
     void InstallTextureHook();
     // 0 = failed (or owned by someone else), 1 = running, 2 = loading (the placeholder texture is being loaded by the engine: call TexturePoll).
     int TextureStart(int surface, int owner);
+    // Drench: the overlay shape the drops of a surface draw on (the slot in use, else the free one TextureStart would take); nullptr if none. Main thread.
+    RE::BSGeometry* TextureFreeSlot(int surface);
     int TexturePoll(int surface, int owner);
     void TextureStop(int surface, int owner);  // restores everything (only the owner can)
     bool TextureRunning(int surface, int owner);
@@ -31,15 +35,16 @@ namespace DS::Spike
     void TextureSetFrame(int surface, int owner, const std::uint32_t* pixels);  // 1024 x 1024 RGBA8, copied whole; uploaded before the next present
     // Same, but only the 64 px tiles flagged in `tiles` (16 x 16 flags, row-major) are copied and uploaded.
     void TextureSetTiles(int surface, int owner, const std::uint32_t* pixels, const std::uint8_t* tiles);
-    // The optional normal map (model-space, same size): switched on by the framework's NormalMaps setting; the tiles are those of TextureSetTiles.
+    // The optional normal map uses the format of the overlay's own material.
     void TextureSetNormalMaps(bool on);
+    DS::Surface::NormalSpace TextureNormalSpace(int surface);
     // Spike S7 (OverlayDecal=1 in DripSim.ini): the overlay shapes get the decal flags (depth bias), against z-fighting with the skin. Logs the overlay's flags once.
     void TextureSetDecal(bool on);
     // Debug (KeyFilmDump): the pixels of every running surface as DripSim_film_<surface>.tga in the SKSE log folder.
     void TextureDumpFilm();
     void TextureSetRefraction(float power);  // spike S5: screen-space refraction of the overlay (0 = off); needs the normal map running
     void TextureSetNormalTiles(int surface, int owner, const std::uint32_t* pixels, const std::uint8_t* tiles);
-    // The optional specular map in the overlay's slot 7 (SpecMaps=1; it needs NormalMaps=1: it is loaded with the normal map): the gloss of each pixel, RGBA8 grey.
+    // Model-space overlays use slot 7 for gloss; tangent-space overlays use the normal map's alpha.
     void TextureSetSpecMaps(bool on);
     // PremultipliedAlpha=1: the overlays blend as colour + skin x (1 - alpha), so the engine's shine on the film is not scaled down by its opacity. The film's pixels must
     // then be premultiplied (TexturePremultiplied says whether a surface's overlay is in that mode now).

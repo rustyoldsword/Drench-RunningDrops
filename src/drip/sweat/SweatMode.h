@@ -9,5 +9,7 @@ DripSim::IMode* SweatModeInstance();
 void SweatLoadSettings();
 // Heat from outside (the DripSim_Sweat mod event, the toggle key): 0..1, how hot the body gets at once. The next Update of a running sweat mode picks it up. Safe from any thread.
 void SweatRequestHeat(float heat);
+// Drench: the body is cool at once, no heat kept and no pending heat. Main thread only.
+void SweatCoolDown();
 // The heat the sweat shows now, 0..1 (a running forced mode counts its forced heat). Safe from any thread. Other plugins read it through the export DripSimSweatHeat.
 float SweatHeatNow();

@@ -3,6 +3,7 @@
 #include "Actors.h"
 #include "Devious.h"
 #include "Heat.h"
+#include "Towels.h"
 #include "Settings.h"
 #include "Visuals.h"
 #include "drip/Drips.h"
@@ -73,6 +74,13 @@ namespace Drench
 				if (a_event && a_event->actor) {
 					const auto id = a_event->actor->GetFormID();
 					SKSE::GetTaskInterface()->AddTask([id]() { Manager::Get().Invalidate(id, 300ms); });
+					if (a_event->equipped && Settings::Get().bTowelDrying && Towels::IsTowel(RE::TESForm::LookupByID(a_event->baseObject))) {
+						const bool player = a_event->actor->IsPlayerRef();
+						logger::info("Towels: {} put on a towel, drying at {:.0f} per hour", a_event->actor->GetName(), Settings::Get().fTowelDrying);
+						if (player) {
+							Drips::Towel(true);  // at once: DripSim's own rain restarts within a frame otherwise; clears what runs
+						}
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -790,9 +798,9 @@ namespace Drench
 		const auto& settings = Settings::Get();
 		std::string stop = record.manual ? "manual"s : std::format("auto, {:.1f} h left", std::max(0.0, (record.autoStop - Wetness::GameDays()) * 24.0));
 		return std::format(
-			"[Drench] {}: {} ({}) wetness {:.2f}/{:.0f} {} rate {:+.2f}/h = weather {:+.2f} ({}) heat {:+.2f} activity {:+.2f} arousal {:+.2f} (arousal {}) sex {:+.2f} water floor {:.1f} | drops {} sweat {} pussy {} schlong {} strength {:.2f} devices {:#06x}{}",
+			"[Drench] {}: {} ({}) wetness {:.2f}/{:.0f} {} rate {:+.2f}/h = weather {:+.2f} ({}{}) heat {:+.2f} towel {:+.2f} cold {:.2f} activity {:+.2f} arousal {:+.2f} (arousal {}) sex {:+.2f} water floor {:.1f} | drops {} sweat {} pussy {} schlong {} strength {:.2f} devices {:#06x}{}",
 			name, record.active ? "active" : "inactive", stop, record.wetness, settings.fWetnessCap, PhaseName(record.phase), record.rate, record.rateWeather, WeatherName(record.weather),
-			record.rateHeat, record.rateActivity, record.rateArousal, record.arousal, record.sexRate, record.waterFloor, record.hasDrops, record.hasSweat, record.hasPussy, record.hasSchlong,
+			record.wetByWeather ? ", wets" : "", record.rateHeat, record.rateTowel, record.cold, record.rateActivity, record.rateArousal, record.arousal, record.sexRate, record.waterFloor, record.hasDrops, record.hasSweat, record.hasPussy, record.hasSchlong,
 			Strength(record, settings), static_cast<unsigned>(Devious::Get(a_actor)), record.forceWetness >= 0.0f ? std::format(" forced {:.1f}", record.forceWetness) : ""s);
 	}
 

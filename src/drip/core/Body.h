@@ -36,6 +36,9 @@ namespace DS::Body
 
     // The data captured by the last request for a surface, or null before the first one finished.
     std::shared_ptr<const Static> Get(int surface);
+#ifndef DRIPSIM_PREVIEW
+    bool HasSkinData(RE::BSGeometry* geometry);
+#endif
     // Asks the render thread to (re)capture a surface; `writeFile` also writes DripSim_body.bin (S4, body only).
     void Request(int surface, bool writeFile);
 }

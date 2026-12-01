@@ -30,6 +30,16 @@ namespace Drench::Heat
 		std::atomic_size_t                    g_sunHelmCount{ 0 };
 		std::atomic_size_t                    g_survivalCount{ 0 };
 
+		// Survival Mode Improved (SKSE): SMI_CurrentAmbientTemp and SMI_ColdShouldBeEnabled; Survival_ModeEnabled is the CC plugin's
+		constexpr auto       kSmi = "SurvivalModeImproved.esp"sv;
+		constexpr RE::FormID kSmiAmbientTemp = 0xD1D;
+		constexpr RE::FormID kSmiColdOn = 0xF28;
+		constexpr RE::FormID kSurvivalEnabled = 0x826;
+		RE::TESGlobal*       g_smiAmbient{ nullptr };
+		RE::TESGlobal*       g_smiColdOn{ nullptr };
+		RE::TESGlobal*       g_survivalOn{ nullptr };
+		std::atomic<float>   g_lastAmbient{ -1.0f };
+
 		bool Contains(std::string_view a_text, std::string_view a_part)
 		{
 			return a_text.find(a_part) != std::string_view::npos;
@@ -118,6 +128,44 @@ namespace Drench::Heat
 		g_survivalCount = g_survival.size();
 		logger::info("Heat sources: SunHelm {} ({} base objects), Survival Mode {} ({} base objects)", g_sunHelmCount ? "found" : "absent", g_sunHelmCount.load(),
 			g_survivalCount ? "found" : "absent", g_survivalCount.load());
+
+		// Survival Mode Improved writes the ambient temperature it computes (region + weather + night, 0 warm .. 1000)
+		// into a global while Survival Mode is on; nothing else of it is touched
+		g_smiAmbient = data ? data->LookupForm<RE::TESGlobal>(kSmiAmbientTemp, kSmi) : nullptr;
+		g_smiColdOn = data ? data->LookupForm<RE::TESGlobal>(kSmiColdOn, kSmi) : nullptr;
+		g_survivalOn = data ? data->LookupForm<RE::TESGlobal>(kSurvivalEnabled, kSurvival) : nullptr;
+		logger::info("Cold: Survival Mode Improved {}", g_smiAmbient && g_survivalOn ? "found (ambient temperature)" : "absent, falling snow counts as cold");
+	}
+
+	float Cold(RE::Actor* a_actor, const Settings& a_settings, bool a_interior, Weather a_weather, Weather a_outgoing, float a_weatherPct)
+	{
+		const bool smi = a_settings.bColdEnabled && a_settings.bColdSurvival && g_smiAmbient && g_survivalOn && g_survivalOn->value >= 1.0f &&
+		                 (!g_smiColdOn || g_smiColdOn->value >= 1.0f);
+		float cold = 0.0f;
+		if (a_settings.bColdEnabled && !a_interior) {
+			cold = smi ? ColdFromAmbient(g_smiAmbient->value, a_settings) : ColdFromWeather(a_weather, a_outgoing, a_weatherPct);
+		}
+		if (a_actor && a_actor->IsPlayerRef()) {
+			g_lastAmbient = smi ? g_smiAmbient->value : -1.0f;
+			// one line whenever the source of the cold changes, so a test can see which one is in use
+			static int lastSource = -1;
+			const int  source = !a_settings.bColdEnabled ? 0 : (smi ? 2 : 1);
+			if (source != lastSource) {
+				lastSource = source;
+				logger::info("Cold: {}", source == 0 ? "off" : source == 2 ? std::format("Survival Mode Improved ambient temperature ({:.0f})", g_smiAmbient->value) : "falling snow (no Survival Mode Improved in use)"s);
+			}
+		}
+		return cold;
+	}
+
+	float SurvivalAmbient()
+	{
+		return g_lastAmbient;
+	}
+
+	bool SurvivalModeImprovedFound()
+	{
+		return g_smiAmbient != nullptr;
 	}
 
 	std::size_t SunHelmSources()

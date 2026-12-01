@@ -534,27 +534,34 @@ namespace Drench::Visuals
 		return a_actor && a_actor->Get3D(false) && !SlotGeometries(a_actor, a_actor->Get3D(false), kMasks[static_cast<std::size_t>(Part::Schlong)]).empty();
 	}
 
-	// Which UV layout the schlong wears, told by its own texture names: Schlongs of Skyrim calls them Schlong_d /
+	// Which UV layout the schlong wears, told by its own texture paths: Schlongs of Skyrim calls them Schlong_d /
 	// Schlong_s / Schlong_n whatever the race or texture pack; LDD's racial TNG meshes LDD<Race>, LDD<Race>_s ...
-	// (all twelve share one layout).
+	// (all twelve share one layout); TNG's own meshes take MaleGenitals_<race>_1 from the folders
+	// SOS\VectorPlexus Regular|Muscular and SOS\Smurf Average (all five meshes share one layout).
 	Layout SchlongLayout(RE::Actor* a_actor)
 	{
 		if (!a_actor || !a_actor->Get3D(false)) {
 			return Layout::Other;
 		}
-		const auto name = [](std::string a_path) {
+		const auto lower = [](std::string a_path) {
 			std::ranges::transform(a_path, a_path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			const auto slash = a_path.find_last_of("\\/");
-			return a_path.substr(slash == std::string::npos ? 0 : slash + 1);
+			std::ranges::replace(a_path, '/', '\\');
+			return a_path;
 		};
 		for (auto* geometry : SlotGeometries(a_actor, a_actor->Get3D(false), kMasks[static_cast<std::size_t>(Part::Schlong)])) {
 			for (const std::uint32_t slot : { 0u, 7u }) {
-				const auto file = name(SetPath(geometry, slot));
+				const auto path = lower(SetPath(geometry, slot));
+				const auto slash = path.find_last_of('\\');
+				const auto file = path.substr(slash == std::string::npos ? 0 : slash + 1);
 				if (file.starts_with("schlong")) {
 					return Layout::Sos;
 				}
 				if (file.starts_with("ldd")) {
 					return Layout::LddTng;
+				}
+				if (file.starts_with("malegenitals") &&
+					(path.contains("\\vectorplexus regular\\") || path.contains("\\vectorplexus muscular\\") || path.contains("\\smurf average\\"))) {
+					return Layout::StockTng;
 				}
 			}
 		}
@@ -593,14 +600,15 @@ namespace Drench::Visuals
 		auto plan = PlanLook(a_look, skin, a_settings);
 		// A wet schlong map is drawn for one UV layout. The SOS one on a TNG schlong put the drops in the wrong places
 		// and the part showed matte (seen in game 22.11), so the map follows the layout the schlong wears: Schlongs of
-		// Skyrim, or TNG with the LDD racial meshes (_LDD maps); any other schlong gets the shine on its own maps.
+		// Skyrim, TNG with the LDD racial meshes (_LDD maps) or TNG's own meshes (_TNG maps); any other schlong gets
+		// the shine on its own maps.
 		if (auto& schlong = plan[static_cast<std::size_t>(Part::Schlong)]; !schlong.texture.empty()) {
 			const auto layout = SchlongLayout(a_actor);
 			if (layout == Layout::Sos) {
 				// as planned
-			} else if (layout == Layout::LddTng) {
+			} else if (layout == Layout::LddTng || layout == Layout::StockTng) {
 				// TNG has model-space normals whatever the body: the map goes to the specular slot
-				schlong.texture = WetTexture(IsFemale(a_actor), SkinMode::Specular, "wetschlong_LDD");
+				schlong.texture = WetTexture(IsFemale(a_actor), SkinMode::Specular, layout == Layout::LddTng ? "wetschlong_LDD" : "wetschlong_TNG");
 				schlong.slot = TextureSlot(SkinMode::Specular);
 			} else {
 				schlong.texture.clear();

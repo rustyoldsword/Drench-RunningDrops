@@ -43,27 +43,15 @@ namespace
         return sign ? -value : value;
     }
 
-    bool HasSkinData(RE::BSGeometry* geometry)
-    {
-        const auto& data = geometry->GetGeometryRuntimeData();
-        auto* skin = data.skinInstance.get();
-        return skin && skin->skinData && skin->skinPartition && skin->bones && skin->skinPartition->numPartitions > 0 && skin->skinPartition->partitions[0].buffData;
-    }
-
-    // A skinned overlay shape of the surface ("<Prefix> [Ovl0..9]"); the body also falls back to the base shape by name.
-    RE::BSGeometry* FindSurfaceGeometry(RE::NiAVObject* root, int surface)
+    // A debug mesh dump can still inspect the base 3BA shape when all writable overlays are occupied.
+    RE::BSGeometry* FindDebugGeometry(RE::NiAVObject* root, int surface)
     {
         if (!root) return nullptr;
-        for (int i = 9; i >= 0; --i) {
-            auto* object = root->GetObjectByName(RE::BSFixedString(std::format("{} [Ovl{}]", DS::Surface::Prefix(surface), i)));
-            auto* geometry = object ? object->AsGeometry() : nullptr;
-            if (geometry && HasSkinData(geometry)) return geometry;
-        }
         if (surface == DS::Surface::Body) {
             for (const char* name : { "3BA", "3BBB", "3BAv", "CBBE" }) {
                 auto* object = root->GetObjectByName(RE::BSFixedString(name));
                 auto* geometry = object ? object->AsGeometry() : nullptr;
-                if (geometry && HasSkinData(geometry)) return geometry;
+                if (DS::Body::HasSkinData(geometry)) return geometry;
             }
         }
         return nullptr;
@@ -284,6 +272,14 @@ namespace
 
 namespace DS::Body
 {
+    bool HasSkinData(RE::BSGeometry* geometry)
+    {
+        if (!geometry) return false;
+        const auto& data = geometry->GetGeometryRuntimeData();
+        auto* skin = data.skinInstance.get();
+        return skin && skin->skinData && skin->skinPartition && skin->bones && skin->skinPartition->numPartitions > 0 && skin->skinPartition->partitions[0].buffData;
+    }
+
     std::shared_ptr<const Static> Get(int surface)
     {
         if (surface < 0 || surface >= DS::Surface::Count) return nullptr;
@@ -294,11 +290,14 @@ namespace DS::Body
     void Request(int surface, bool writeFile)
     {
         if (surface < 0 || surface >= DS::Surface::Count) return;
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        auto* root = player && player->Is3DLoaded() ? player->Get3D(false) : nullptr;
-        auto* geometry = FindSurfaceGeometry(root, surface);
+        auto* geometry = DS::Spike::TextureFreeSlot(surface);
+        if (!geometry && writeFile) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* root = player && player->Is3DLoaded() ? player->Get3D(false) : nullptr;
+            geometry = FindDebugGeometry(root, surface);
+        }
         if (!geometry) {
-            logger::warn("Capture {}: no skinned '{} [Ovl#]' shape found", DS::Surface::Name(surface), DS::Surface::Prefix(surface));
+            logger::warn("Capture {}: no free skinned '{} [Ovl#]' shape found", DS::Surface::Name(surface), DS::Surface::Prefix(surface));
             return;
         }
         std::scoped_lock lock(g_mutex);

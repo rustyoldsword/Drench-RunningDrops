@@ -10,5 +10,7 @@ void RainLoadSettings();
 // A soak from outside (the DripSim_Soak mod event, the soak key): strength 0..1 (how drenched), depth = game units of water the skin was in (1000 = all of it).
 // The next Start("rain", 2) or the next Update of a running rain mode picks it up. Safe from any thread.
 void RainRequestSoak(float strength, float depth);
+// Drench: drops a soak asked for but not started yet. Safe from any thread.
+void RainCancelSoak();
 // The soak is off unless DripSimRain.ini has EnableSoak=1 (version 1 ships without it): RainRequestSoak then does nothing.
 bool RainSoakEnabled();

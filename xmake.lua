@@ -3,8 +3,19 @@ set_xmakever("3.0.0")
 includes("lib/CommonLibSSE-NG")
 
 set_project("Drench")
-set_version("1.1.0")
-set_license("GPL-3.0-or-later")  -- the Running Drops edition embeds DripSim (GPL-3.0-or-later)
+set_version("1.2.0")
+-- Two editions from one tree: --drips=y (default) = "Running Drops", embeds DripSim, GPL-3.0-or-later;
+-- --drips=n = the plain edition: no DripSim code is compiled or linked (src/plugin/DripsOff.cpp answers the Drips calls), MIT.
+option("drips", function()
+    set_default(true)
+    set_showmenu(true)
+    set_description("Embed DripSim (the Running Drops edition)")
+end)
+if has_config("drips") then
+    set_license("GPL-3.0-or-later")
+else
+    set_license("MIT")
+end
 set_languages("c++23")
 set_warnings("allextra")
 set_encodings("utf-8")
@@ -40,6 +51,7 @@ end)
 -- Its own precompiled header and include paths, so its headers (Core.h, PCH.h) never meet Drench's.
 target("DrenchDrips", function()
     set_kind("static")
+    set_enabled(has_config("drips"))
     add_deps("commonlibsse-ng")
     add_files("src/drip/*.cpp", "src/drip/core/*.cpp", "src/drip/rain/*.cpp", "src/drip/sweat/*.cpp")
     remove_files("src/drip/core/SystemInfo.cpp")  -- only fed DripSim's own bug report; needs the real DXGI headers
@@ -54,8 +66,14 @@ target("Drench", function()
         author = "Drench",
         description = "Wet skin framework: sweat, rain and water written straight into the skin shader"
     })
-    add_deps("DrenchCore", "DrenchDrips")
+    add_deps("DrenchCore")
     add_files("src/plugin/**.cpp")
+    if has_config("drips") then
+        add_deps("DrenchDrips")
+        remove_files("src/plugin/DripsOff.cpp")
+    else
+        add_defines("DRENCH_NO_DRIPS")
+    end
     add_headerfiles("src/plugin/**.h")
     add_includedirs("src", "src/plugin")
     add_includedirs("lib/SKSE-Menu-Framework-3-API")

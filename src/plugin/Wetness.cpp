@@ -3,6 +3,8 @@
 #include "Arousal.h"
 #include "Devious.h"
 #include "Heat.h"
+#include "Towels.h"
+#include "drip/Drips.h"
 
 namespace Drench::Wetness
 {
@@ -95,9 +97,15 @@ namespace Drench::Wetness
 			} else {
 				inputs.weather = inputs.outgoingWeather = interior ? Weather::Indoors : Weather::None;
 			}
+			inputs.cold = Heat::Cold(a_actor, a_settings, interior, inputs.weather, inputs.outgoingWeather, inputs.weatherPct);
 
 			inputs.submersion = Submersion(a_actor);
 			inputs.arousal = Arousal::Get(a_actor);
+			const bool towel = a_settings.bTowelDrying && Towels::Wears(a_actor);
+			inputs.towel = towel && a_record.wetness > 0.0f;
+			if (inputs.player) {
+				Drips::Towel(towel);  // no drops while the towel is on, also DripSim's own rain; they may start again once it is off
+			}
 			inputs.genitalsBlocked = a_settings.bDeviousBlockGenitals && Devious::BlocksGenitals(a_actor);
 			// a fire dries an actor faster; nothing to dry, nothing to look up
 			inputs.nearHeat = a_settings.bHeatDrying && a_record.wetness > 0.0f && Heat::IsNear(a_actor, a_settings);

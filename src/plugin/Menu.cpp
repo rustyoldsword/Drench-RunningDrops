@@ -9,6 +9,7 @@
 #include "Settings.h"
 #include "Status.h"
 #include "Strings.h"
+#include "Towels.h"
 #include "Visuals.h"
 #include "drip/Drips.h"
 
@@ -139,6 +140,24 @@ namespace Drench::Menu
 			Slider("Force wetness", s.fWetnessForce, -1.0f, 30.0f, "%.1f", "-1 releases the forced value.");
 			Slider("Late sweat ratio", s.fLateSweat, 0.0f, 1.0f, "%.2f");
 
+			Heading("Drying");
+			Slider("Drying speed", s.fDryingMult, 0.1f, 10.0f, "x%.2f", "How fast a wet actor dries off: weather and fires. 2 dries twice as fast. Sweating is not affected.");
+			if (Button("Dry the player off now")) {
+				if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+					Manager::Get().SetWetness(player, 0.0f);
+				}
+			}
+			Help("Like a towel after a bath. The console command \"drench dry\" does the same for the actor under the crosshair.");
+
+			Heading("Towels");
+			Toggle("A worn towel dries the skin", s.bTowelDrying, "Any towel of the Towels mod (Nexus 145113): body, waist, shoulder or head. Works for the player and every managed NPC.");
+			Slider("Towel drying per hour", s.fTowelDrying, 10.0f, 1000.0f, "%.0f", "Game hours. 180 dries a soaked actor in about 10 seconds at the default timescale.");
+			if (Towels::Count() > 0) {
+				ImGuiMCP::Text("%s: %zu", T("Towels found"), Towels::Count());
+			} else {
+				Wrapped("Towels mod: not detected");
+			}
+
 			Heading("Water");
 			Slider("Wet from this depth", s.fWaterMinDepth, 0.05f, 1.0f, "%.2f", "Share of the actor's height under water. Below it, wading leaves the actor dry.");
 			Slider("Soaked through from this depth", s.fWaterFullDepth, 0.05f, 1.0f, "%.2f", "From this share of the height under water, and while swimming, the actor is as wet as can be.");
@@ -186,6 +205,20 @@ namespace Drench::Menu
 				Wrapped("SunHelm: not detected, fires are recognised by model name");
 			}
 
+			Heading("Cold");
+			Toggle("Cold holds sweat back", s.bColdEnabled, "In cold air the body sweats less from exertion and arousal. Rain and snow never count as sweat either way.");
+			Slider("Sweat in full cold", s.fColdSweatMult, 0.0f, 1.0f, "x%.2f", "How much of the usual sweat is left in the coldest air. 1 = cold changes nothing.");
+			Toggle("Use Survival Mode Improved temperature", s.bColdSurvival, "While Survival Mode is on, its ambient temperature (region, weather, night) sets how cold it is. Without it, falling snow counts as cold.");
+			Slider("Ambient temperature where cold starts", s.fColdAmbientMild, 0.0f, 1000.0f, "%.0f", "Survival Mode Improved scale: warm regions about 35, cool 125, freezing 250; rain adds 50, snow 200, a blizzard 450, night 25-100.");
+			Slider("Ambient temperature of full cold", s.fColdAmbientFreezing, 0.0f, 1000.0f, "%.0f");
+			if (Heat::SurvivalAmbient() >= 0.0f) {
+				ImGuiMCP::Text("%s: %.0f", T("Survival Mode Improved ambient temperature now"), Heat::SurvivalAmbient());
+			} else if (Heat::SurvivalModeImprovedFound()) {
+				Wrapped("Survival Mode Improved: installed, but Survival Mode or its cold is off; falling snow counts as cold");
+			} else {
+				Wrapped("Survival Mode Improved: not detected, falling snow counts as cold");
+			}
+
 			Heading("Arousal");
 			Slider("Arousal generation", s.fGenerateArousal, -10.0f, 10.0f, "%.2f");
 			Toggle("Use arousal threshold for pussy texture", s.bUseArousalThreshold);
@@ -231,6 +264,7 @@ namespace Drench::Menu
 			Slider("Wetness after washing", s.fBathingWetness, 0.0f, 30.0f, "%.1f", "Raised to this value, never lowered. Capped by the maximum wetness.");
 			Slider("NPC drying window", s.fBathingDuration, 0.0f, 24.0f, "%.1f h", "How long a washed NPC stays managed so you can watch them dry.");
 
+#ifndef DRENCH_NO_DRIPS  // the plain edition has no running drops: no section for them
 			Heading("Running drops (DripSim)");
 			Wrapped("Player only. Water and sweat drops run down the skin along the live pose. Needs RaceMenu and a free body overlay slot. Fine tuning: SKSE\\Plugins\\Drench\\Drips*.ini.");
 			if (const char* off = Drips::Status(); *off) {
@@ -239,6 +273,7 @@ namespace Drench::Menu
 			Toggle("Running drops", s.bDrips);
 			Toggle("Sweat drops", s.bDripsSweat, "Follow Drench's sweat: they start with the sweat phase and grow until soaked.");
 			Toggle("Water drops", s.bDripsWater, "Rain under open sky, leaving deep water, washing, and scripts that soak the player.");
+#endif
 		}
 
 		void __stdcall Automatic()

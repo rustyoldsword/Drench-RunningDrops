@@ -3,6 +3,7 @@
 #include "SweatMode.h"
 
 #include <atomic>
+#include <numeric>
 
 // Sweat on skin. Rain falls from the sky onto the skin that faces it; sweat comes out of the skin itself. The model:
 //  - "heat" (0..1) is a slow sum of the player's effort (IWorld::Exertion: sprint, fight, low stamina). It rises in seconds, falls over minutes.
@@ -35,6 +36,7 @@ namespace
         float sheen = 2.5f;          // the skin's specular strength under the sweat (the engine's lights make the highlights); 0 = off
         float shininess = 90.0f;     // gloss exponent there (lower = broader, oilier highlights)
         float film = 0.6f;           // strength of the thin even sheen over the skin (0 = only beads)
+        float chestFocus = 1.0f;     // Drench: the front of the chest sweats this many times more than the back (1 = as DripSim)
         float beadScale = 1.6f;      // multiplies the drawn size of a bead only (not when it runs): far from the camera a real 0.5 mm bead is less than 1 screen pixel
         float dryTime = 70.0f;       // seconds the beads take to dry once the body has cooled
         float forced = 0.9f;         // heat of the forced (toggle key) mode
@@ -73,6 +75,7 @@ namespace
         v.shininess = ini.Float("Shininess", 90.0f);
         v.film = ini.Float("Film", 0.6f);
         v.beadScale = std::max(ini.Float("BeadScale", 1.6f), 0.2f);
+        v.chestFocus = std::clamp(ini.Float("ChestFocus", 1.0f), 1.0f, 6.0f);  // Drench
         v.dryTime = ini.Float("DryTime", 70.0f);
         v.forced = ini.Float("ForcedHeat", 0.9f);
         v.maxBeads = ini.Int("MaxBeads", 1600);
@@ -134,15 +137,15 @@ namespace
     void ApplyLook()
     {
         DripSim::Look look{};
-        const float body[3] = { 235, 205, 180 };  // warm: on skin the sweat shows the skin, brighter
-        const float rim[3] = { 230, 212, 198 };
+        const float body[3] = { 48, 40, 35 };  // subtle wet darkening; the normal and gloss maps supply the highlights
+        const float rim[3] = { 30, 25, 22 };
         const float halo[3] = { 30, 20, 14 };
         for (int i = 0; i < 3; ++i) {
             look.bodyColor[i] = body[i];
             look.rimColor[i] = rim[i];
             look.haloColor[i] = halo[i];
         }
-        look.bodyAlpha = std::min(0.03f * g_cfg.opacity, 1.0f);
+        look.bodyAlpha = std::min(0.16f * g_cfg.opacity, 1.0f);
         look.rimAlpha = 0.06f;
         look.rimDirection = 0.9f;
         look.haloAlpha = std::min(0.30f * g_cfg.wet, 1.0f);
@@ -227,7 +230,10 @@ namespace
         w = std::max(w, 0.6f * Band(0.50f, 0.66f, f));   // belly, small of the back
         w = std::max(w, 1.0f * Band(0.64f, 0.88f, f));   // chest, upper back, arms
         w = std::max(w, 0.8f * Smooth(0.86f, 0.92f, f)); // neck, shoulders
-        return w * (0.55f + 0.45f * std::fabs(ny));
+        w *= 0.55f + 0.45f * std::fabs(ny);
+        // Drench: ChestFocus - the front of the chest keeps its weight, the rest of the body gets 1 / ChestFocus of it
+        const float chest = Band(0.66f, 0.88f, f) * std::clamp(ny * 2.0f, 0.0f, 1.0f);
+        return w * (1.0f + (g_cfg.chestFocus - 1.0f) * chest) / g_cfg.chestFocus;
     }
 
     // Draws a bead. On a slope it sags: a little longer along the way down, narrower across.
@@ -382,17 +388,29 @@ namespace
     // between 85 % and 100 % of the run size a bead only has a chance to start, so they set off one after another
     void ReleaseHeavyBeads(float heat)
     {
-        if (!g_cur->drip) return;
-        for (std::size_t i = g_cur->beads.size(); i-- > 0;) {
-            if (static_cast<int>(g_cur->runners.size()) >= RunnerCap()) return;
+        const int available = RunnerCap() - static_cast<int>(g_cur->runners.size());
+        if (!g_cur->drip || available <= 0 || g_cur->beads.empty()) return;
+
+        // MergeBeads sorts by atlas U. Under the cap a fixed scan drains the same side of the body first.
+        std::vector<std::size_t> candidates(g_cur->beads.size());
+        std::iota(candidates.begin(), candidates.end(), std::size_t{ 0 });
+        std::shuffle(candidates.begin(), candidates.end(), g_rng);
+        std::vector<std::size_t> selected;
+        selected.reserve(static_cast<std::size_t>(available));
+        for (const auto i : candidates) {
             const Bead& b = g_cur->beads[i];
             const auto s = At(b.x, b.y);
             if (s.steep <= 0.08f || !s.inner) continue;
             const float ratio = Radius(b.vol) / CriticalRadiusMm(s.steep, heat);
             if (ratio < 0.85f) continue;
             const float chance = std::clamp((ratio - 0.85f) * 2.0f, 0.0f, 1.0f) * 0.5f;
-            if (Chance() < chance) StartRunner(i);
+            if (Chance() >= chance) continue;
+            selected.push_back(i);
+            if (selected.size() == static_cast<std::size_t>(available)) break;
         }
+        // StartRunner erases the bead. Remove the selected indices from the end to keep the others valid.
+        std::sort(selected.rbegin(), selected.rend());
+        for (const auto i : selected) StartRunner(i);
     }
 
     void RedrawBeads()
@@ -657,4 +675,14 @@ void SweatLoadSettings()
 void SweatRequestHeat(float heat)
 {
     g_request.store(std::clamp(heat, 0.05f, 1.0f));
+}
+
+// Drench: the body is cool again at once (dried, towel, another save). Without it the stored heat (it falls over CoolTime, 2 min) kept the sweat
+// mode wanting to start, and a stop with the body still warm blocked automatic starts until it had cooled. Main thread (g_heat is read by Idle/Update).
+void SweatCoolDown()
+{
+    g_request.store(0.0f);
+    g_heat = 0.0f;
+    g_heatOut.store(0.0f);
+    g_noAuto = false;
 }

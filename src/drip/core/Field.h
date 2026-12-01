@@ -32,6 +32,7 @@ namespace DS::Field
     struct TriStatic
     {
         float a[6]{};
+        float tangentGradient[3]{};  // dU/dT, dU/dB and dV/dB in the UV-aligned orthonormal frame
         float n[3]{};
         float mmpx = 1.5f;
         float cz = 0.0f;
@@ -94,8 +95,17 @@ namespace DS::Field
         const std::vector<std::int16_t>& SmoothNormals() const { return m_smooth; }
         std::shared_ptr<const Body::Static> Data() const { return m_body; }
 
+        // Drench: a captured body holds references to the player's live 3D (the overlay shape and its bones). Dropping the last one
+        // destroys those nodes, and that must happen on the main thread: on a worker it walked the scene graph while the game changed
+        // it (CTD 25.11, ~vector<NiPointer<NiAVObject>> on a thread-pool worker). Any thread may Retire a capture; ReleaseRetired
+        // (main thread only) lets them go.
+        void Retire(std::shared_ptr<const Body::Static> body);
+        void ReleaseRetired();
+
     private:
         std::shared_ptr<const Body::Static> m_body;
+        std::mutex m_retiredLock;                                    // Drench
+        std::vector<std::shared_ptr<const Body::Static>> m_retired;  // Drench: let go on the main thread
         std::vector<std::int32_t> m_triId;
         std::vector<std::int32_t> m_padTri;
         std::vector<std::int16_t> m_smooth;

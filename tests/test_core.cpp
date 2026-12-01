@@ -277,6 +277,124 @@ TEST_CASE("late sweat: soaked by water, drying, then exertion brings sweat on to
 	CHECK(state.hasDrops);
 }
 
+TEST_CASE("snowfall wets the skin with drops, never sweat, even through a night's sleep in the snow (6193, Phbd01 12649)")
+{
+	const Config config;  // snow wets at 0.5 per hour
+	auto         state = Started(config);
+	auto         inputs = Hour(1.0f);
+	inputs.weather = inputs.outgoingWeather = Weather::Snow;  // outdoors, lying still in the snow
+	for (int hour = 1; hour <= 12; ++hour) {
+		Update(state, inputs, config);
+		CHECK_MESSAGE(!state.hasSweat, "hour ", hour, " wetness ", state.wetness);
+		CHECK_MESSAGE(DripHeat(state, config) == 0.0f, "hour ", hour);
+		if (state.wetness > config.fWetnessStart) {
+			CHECK_MESSAGE(state.hasDrops, "hour ", hour, " wetness ", state.wetness);
+		}
+	}
+	CHECK(state.phase == Phase::Soaked);  // 6 after 12 hours: soaked with snow water, rising all the time
+}
+
+TEST_CASE("rain wets with drops; exertion under the same sky still sweats")
+{
+	const Config config;  // rain wets at 3 per hour
+	auto         state = Started(config);
+	auto         inputs = Hour(0.25f);
+	inputs.weather = inputs.outgoingWeather = Weather::Rain;
+	Update(state, inputs, config);
+	Update(state, inputs, config);  // 1.5
+	Update(state, inputs, config);  // 2.25: wet, by the rain
+	REQUIRE(state.phase == Phase::Sweat);
+	CHECK(state.hasDrops);
+	CHECK_FALSE(state.hasSweat);
+
+	auto runner = Started(config);
+	auto snow = Hour(1.0f);
+	snow.weather = snow.outgoingWeather = Weather::Snow;
+	snow.movement = Movement::Sprinting;  // +1 per hour of sweat against +0.5 of snow
+	for (int i = 0; i < 3; ++i) {
+		Update(runner, snow, config);
+	}
+	CHECK(runner.hasSweat);
+}
+
+TEST_CASE("cold holds sweat back: a full cold halves it by default, warmth leaves it")
+{
+	const auto config = Still();
+	auto       warm = Started(config);
+	auto       cold = Started(config);
+	auto       inputs = Hour(1.0f);
+	inputs.movement = Movement::Sprinting;  // +1 per hour
+	Update(warm, inputs, config);
+	inputs.cold = 1.0f;
+	Update(cold, inputs, config);
+	CHECK(warm.wetness == doctest::Approx(1.0f));
+	CHECK(cold.wetness == doctest::Approx(1.0f * config.fColdSweatMult));
+	CHECK(cold.cold == doctest::Approx(1.0f));
+
+	// half cold: half way between
+	auto mild = Started(config);
+	inputs.cold = 0.5f;
+	Update(mild, inputs, config);
+	CHECK(mild.wetness == doctest::Approx(1.0f - 0.5f * (1.0f - config.fColdSweatMult)));
+
+	// drying is not slowed by the cold
+	auto wet = Started(Config{});
+	wet.wetness = 9.0f;
+	auto still = Hour(1.0f);
+	still.cold = 1.0f;
+	Update(wet, still, Config{});
+	CHECK(wet.wetness == doctest::Approx(7.0f));
+}
+
+TEST_CASE("the cold of a Survival Mode Improved ambient temperature, else of falling snow")
+{
+	const Config config;
+	CHECK(ColdFromAmbient(0.0f, config) == 0.0f);
+	CHECK(ColdFromAmbient(config.fColdAmbientMild, config) == 0.0f);
+	CHECK(ColdFromAmbient(config.fColdAmbientFreezing, config) == 1.0f);
+	CHECK(ColdFromAmbient(1000.0f, config) == 1.0f);
+	CHECK(ColdFromAmbient((config.fColdAmbientMild + config.fColdAmbientFreezing) * 0.5f, config) == doctest::Approx(0.5f));
+
+	CHECK(ColdFromWeather(Weather::Snow, Weather::Snow, 1.0f) == 1.0f);
+	CHECK(ColdFromWeather(Weather::Pleasant, Weather::Snow, 0.25f) == doctest::Approx(0.75f));  // the snow is fading out
+	CHECK(ColdFromWeather(Weather::Rain, Weather::Rain, 1.0f) == 0.0f);
+	CHECK(ColdFromWeather(Weather::Indoors, Weather::Indoors, 1.0f) == 0.0f);
+}
+
+TEST_CASE("a worn towel dries fast, only while worn and only when enabled (Towels, Nexus 145113)")
+{
+	Config config;  // indoors dries at 2 per hour, a towel at fTowelDrying more
+	auto   state = Started(config);
+	state.wetness = 10.0f;
+	auto inputs = Hour(0.02f);  // about 3.6 real seconds at timescale 20
+	inputs.towel = true;
+	Update(state, inputs, config);
+	CHECK(state.wetness == doctest::Approx(10.0f - (2.0f + config.fTowelDrying) * 0.02f));
+	CHECK(state.rateTowel == doctest::Approx(-config.fTowelDrying));
+
+	// taken off: back to the weather alone
+	inputs.towel = false;
+	const float before = state.wetness;
+	Update(state, inputs, config);
+	CHECK(state.wetness == doctest::Approx(before - 2.0f * 0.02f));
+	CHECK(state.rateTowel == 0.0f);
+
+	// switched off in the settings: a towel is just clothing
+	config.bTowelDrying = false;
+	auto off = Started(config);
+	off.wetness = 10.0f;
+	inputs.towel = true;
+	Update(off, inputs, config);
+	CHECK(off.wetness == doctest::Approx(10.0f - 2.0f * 0.02f));
+
+	// a dry actor in a towel stays at 0, never below
+	auto dry = Started(Config{});
+	auto towel = Hour(1.0f);
+	towel.towel = true;
+	Update(dry, towel, Config{});
+	CHECK(dry.wetness == 0.0f);
+}
+
 TEST_CASE("heat dries only a wet actor and only when enabled")
 {
 	auto config = Still();
@@ -294,6 +412,24 @@ TEST_CASE("heat dries only a wet actor and only when enabled")
 	config.bHeatDrying = false;
 	Update(state, inputs, config);
 	CHECK(state.rateHeat == 0.0f);
+}
+
+TEST_CASE("the drying speed scales how fast an actor dries, never how fast she sweats (6193, Phbd01)")
+{
+	Config config;  // indoors dries at 2 per hour
+	config.fDryingMult = 3.0f;
+	auto state = Started(config);
+	state.wetness = 9.0f;
+	Update(state, Hour(1.0f), config);
+	CHECK(state.wetness == doctest::Approx(3.0f));
+
+	auto still = Still();
+	still.fDryingMult = 3.0f;
+	auto sweaty = Started(still);
+	auto inputs = Hour(1.0f);
+	inputs.movement = Movement::Sprinting;  // +1 per hour
+	Update(sweaty, inputs, still);
+	CHECK(sweaty.wetness == doctest::Approx(1.0f));
 }
 
 TEST_CASE("arousal sweats but does not keep an actor soaked")

@@ -48,6 +48,7 @@ namespace
         float forced = 0.9f;         // rain intensity of the forced (toggle key) mode
         int maxBeads = 1200;
         int maxRunners = 60;         // sliding drops at once
+        float chestFocus = 1.0f;     // Drench: new drops favour the front of the chest this many times over the rest of the body (1 = evenly)
         float beadScale = 1.0f;      // Drench: multiplies the DRAWN size of a resting bead only (the simulation and the runners keep their size)
         bool drawBeads = true;  // Drench: false = resting beads are not drawn (still simulated); only running drops, their trails and the soak sheet show
         float startIntensity = 0.2f; // weather mode starts by itself above this rain intensity
@@ -108,6 +109,7 @@ namespace
         v.maxRunners = ini.Int("MaxRunners", 60);
         v.drawBeads = ini.Bool("DrawBeads", true);  // Drench
         v.beadScale = std::clamp(ini.Float("BeadScale", 1.0f), 0.2f, 2.0f);  // Drench
+        v.chestFocus = std::clamp(ini.Float("ChestFocus", 1.0f), 1.0f, 6.0f);  // Drench
         v.needSky = ini.Bool("NeedSky", true);
         v.startIntensity = ini.Float("StartIntensity", 0.2f);
         v.dripBody = ini.Bool("DripBody", true);
@@ -207,8 +209,8 @@ namespace
     void ApplyLook(bool soak)
     {
         DripSim::Look look{};
-        const float body[3] = { 235, 205, 180 };  // warm: on skin the water shows the skin, brighter
-        const float rim[3] = { 230, 212, 198 };
+        const float body[3] = { 48, 40, 35 };  // wet darkening stays visible when an overlay cannot load a normal map
+        const float rim[3] = { 30, 25, 22 };
         const float halo[3] = { 22, 16, 12 };
         for (int i = 0; i < 3; ++i) {
             look.bodyColor[i] = body[i];
@@ -222,8 +224,8 @@ namespace
         const float normals = soak ? g_cfg.soakNormals : g_cfg.normals;
         const float sheen = soak ? g_cfg.soakSheen : g_cfg.sheen;
         const float shininess = soak ? g_cfg.soakShininess : g_cfg.shininess;
-        look.bodyAlpha = std::min(0.03f * opacity, 1.0f);
-        look.rimAlpha = 0.06f;  // only a faint edge: the look of a drop is its shadow side and one small highlight (Film.cpp), not a white ring
+        look.bodyAlpha = std::min(0.16f * opacity, 1.0f);
+        look.rimAlpha = 0.06f;
         look.rimDirection = 0.9f;
         look.haloAlpha = std::min(0.38f * wet, 1.0f);
         look.hole = 0.35f;
@@ -273,6 +275,20 @@ namespace
     }
 
     float Radius(float vol) { return std::sqrt(std::max(vol, 0.01f)); }
+
+    // Drench: ChestFocus. Whether a new drop may land at atlas (x, y): on the front of the chest always, elsewhere with 1 / ChestFocus. The number of drops
+    // stays the same; they move to the chest (the owner: "few drops on the chest, many on the back").
+    bool ChestKeep(float x, float y)
+    {
+        if (g_cfg.chestFocus <= 1.0f || g_cur->name != "body") return true;
+        const auto tri = g_cur->field->TriAt(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y));
+        if (tri < 0) return true;
+        const float zMin = g_cur->field->ZMin();
+        const float f = (g_cur->field->CenterZ(tri) - zMin) / std::max(g_cur->field->ZMax() - zMin, 1.0f);
+        const auto smooth = [](float a, float b, float v) { const float t = std::clamp((v - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+        const float chest = smooth(0.62f, 0.70f, f) * (1.0f - smooth(0.86f, 0.92f, f)) * std::clamp(g_cur->field->NormalY(tri) * 2.0f, 0.0f, 1.0f);
+        return Chance() * g_cfg.chestFocus < 1.0f + (g_cfg.chestFocus - 1.0f) * chest;
+    }
 
     // when a new bead dries out (seconds after the wetting stopped): after a dunk the skin stays wet longer than after a shower of rain
     float DryAfter() { return U(0.0f, g_s.soak > 0.02f ? std::max(g_cfg.dryTime, g_cfg.soakDry) : g_cfg.dryTime); }
@@ -389,7 +405,7 @@ namespace
             for (int attempt = 0; attempt < 24; ++attempt) {  // a random spot of that surface that faces the sky
                 const float x = U(0.0f, static_cast<float>(size - 1));
                 const float y = U(0.0f, static_cast<float>(size - 1));
-                if (!g_cur->field->Inner(static_cast<int>(x), static_cast<int>(y))) continue;
+                if (!g_cur->field->Inner(static_cast<int>(x), static_cast<int>(y)) || !ChestKeep(x, y)) continue;
                 const auto s = At(x, y);
                 if (Chance() > std::pow(s.up, 1.4f) + 0.04f) continue;
                 Land(x, y, U(0.5f, 1.3f) * g_cfg.size * (0.6f + 0.7f * intensity + 0.3f * g_s.wetness));
@@ -423,7 +439,7 @@ namespace
             for (int attempt = 0; attempt < 24; ++attempt) {
                 const float x = U(0.0f, static_cast<float>(size - 1));
                 const float y = U(0.0f, static_cast<float>(size - 1));
-                if (!g_cur->field->Inner(static_cast<int>(x), static_cast<int>(y)) || !Submerged(x, y)) continue;
+                if (!g_cur->field->Inner(static_cast<int>(x), static_cast<int>(y)) || !Submerged(x, y) || !ChestKeep(x, y)) continue;
                 const auto s = At(x, y);
                 if (Chance() > 0.55f + 0.45f * s.up) continue;
                 // a few big drops among many tiny ones, as on real wet skin
@@ -826,4 +842,10 @@ void RainRequestSoak(float strength, float depth)
     if (!g_cfg.enableSoak) return;
     g_request.depth.store(std::max(depth, 1.0f));
     g_request.strength.store(std::clamp(strength, 0.05f, 1.0f));
+}
+
+// Drench: a soak asked for but not started yet is dropped (the player was dried, put a towel on, or another save was loaded).
+void RainCancelSoak()
+{
+    g_request.strength.store(0.0f);
 }

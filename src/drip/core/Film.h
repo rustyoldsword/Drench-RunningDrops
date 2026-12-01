@@ -93,7 +93,7 @@ namespace DS::Film
     void SetPremultiplied(int surface, bool on);
     void SetGlossCompensation(int surface, bool on);  // the surface's gloss map runs with the normal blend: the gloss is divided by the film's opacity, the material's specular scale raised to match  // the surface's overlay blends premultiplied: its final pixels are written as rgb x alpha (a change re-composites all)  // the framework's SpecMaps setting (with NormalMaps): the compositor also makes a gloss map
     void SetWetDetail(float gloss, float bump);  // the INI's WetDetail / WetDetailBump (0 = off): the baked wet-skin detail on water films of the body (WetDetail.h)
-    void SetNormalMapsEnabled(bool on);  // the framework's NormalMaps setting: with it off no layer computes slopes or normals
+    void SetNormalSpace(int surface, DS::Surface::NormalSpace space, bool tangentGloss);
     Layer* Acquire(int surface, const std::uint8_t* keepMask);  // nullptr when all are taken; the layer comes back cleared with the default look
     void Release(int surface, Layer* layer);
     void Prewarm();  // allocates every layer / canvas buffer and the shared noise; call once from a background thread (Acquire waits for it)
@@ -104,7 +104,7 @@ namespace DS::Film
     void BeginFrame(int surface);
     void EndFrame(int surface);
     const std::uint32_t* Pixels(int surface);  // the final image, ABGR (R in the low byte), 2048 x 2048
-    // The model-space normal map (RGBA8, the game's encoding: R = x, G = z, B = y of the skin-space normal) that goes with Pixels, or nullptr when no layer asks for one.
+    // The normal map in the format of this surface's overlay, or nullptr when no layer asks for one.
     // Changed tiles are the same as ChangedTiles.
     const std::uint32_t* NormalPixels(int surface);
     // The gloss map for the overlay's specular slot (RGBA8 grey: 255 = wet, 0 = dry), or nullptr when it is off. Changed tiles are the same as ChangedTiles.

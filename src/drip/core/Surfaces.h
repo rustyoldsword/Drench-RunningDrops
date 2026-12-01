@@ -5,6 +5,8 @@
 // The skin surfaces the framework can paint (see Body.h). No engine types here, so the film and the modes can be built without the game.
 namespace DS::Surface
 {
+    enum class NormalSpace { None, Model, Tangent };
+
     enum Id : int
     {
         Body = 0,

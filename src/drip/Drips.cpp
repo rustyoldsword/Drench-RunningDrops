@@ -16,13 +16,14 @@ namespace
 	std::atomic<bool> g_ready{ false };
 	std::atomic<bool> g_water{ true };
 	std::atomic<bool> g_sweat{ true };
+	std::atomic<bool> g_towel{ false };  // the player wears a towel: nothing may start
 }
 
 namespace DS::Gate
 {
 	bool Allowed(const char* a_mode)
 	{
-		if (g_off || !a_mode) {
+		if (g_off || !a_mode || g_towel) {
 			return false;
 		}
 		const std::string_view mode = a_mode;
@@ -69,8 +70,11 @@ namespace Drench::Drips
 
 	void OnGameChange()
 	{
+		g_towel = false;  // the next update reads what the player wears in the new game
 		if (g_ready) {
 			DS::Core::StopAll(DripSim::StopReason::BodyLost);
+			RainCancelSoak();  // a soak or heat of the old game must not start drops in the new one
+			SweatCoolDown();
 		}
 	}
 
@@ -82,8 +86,21 @@ namespace Drench::Drips
 		if (auto* tasks = SKSE::GetTaskInterface()) {
 			tasks->AddTask([] {
 				DS::Core::StopAll(DripSim::StopReason::Requested);
+				RainCancelSoak();  // dry is dry: no soak waiting to start, and no stored heat that restarts the sweat half a second later
+				SweatCoolDown();
 				logger::info("Drips: cleared (the player was dried or the effect stopped)");
 			});
+		}
+	}
+
+	void Towel(bool a_worn)
+	{
+		if (g_towel.exchange(a_worn) == a_worn) {
+			return;
+		}
+		logger::info("Drips: {}", a_worn ? "towel on, no drops start until it comes off" : "towel off, drops may start again");
+		if (a_worn) {
+			Clear();
 		}
 	}
 
@@ -96,12 +113,21 @@ namespace Drench::Drips
 		if (!g_ready) {
 			return;
 		}
-		auto* api = DS::Core::Api();
-		if (!sweat && api->IsActive("sweat")) {
-			api->Stop("sweat");
-		}
-		if (!water && api->IsActive("rain")) {
-			api->Stop("rain");
+		// the menu and Papyrus call this from their own threads; the framework's queues belong to the main thread
+		auto stop = [sweat, water] {
+			auto* api = DS::Core::Api();
+			if (!sweat && api->IsActive("sweat")) {
+				api->Stop("sweat");
+			}
+			if (!water) {
+				RainCancelSoak();
+				if (api->IsActive("rain")) {
+					api->Stop("rain");
+				}
+			}
+		};
+		if (auto* tasks = SKSE::GetTaskInterface()) {
+			tasks->AddTask(stop);
 		}
 	}
 

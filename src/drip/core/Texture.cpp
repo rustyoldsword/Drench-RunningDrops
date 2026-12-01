@@ -20,6 +20,8 @@ namespace
 {
     constexpr std::uint32_t kSize = DS::Atlas::kFilm;
     constexpr double kLoadTimeoutSeconds = 3.0;
+    // Drench: overlay slots looked at per surface; skee names them "<Prefix> [Ovl0..N-1]" for N = iNumOverlays (27 body slots in this setup), missing ones are skipped
+    constexpr int kOverlaySlots = 64;
 
     using REX::W32::D3D11_BIND_SHADER_RESOURCE;
     using REX::W32::D3D11_SUBRESOURCE_DATA;
@@ -54,6 +56,7 @@ namespace
         std::vector<std::uint8_t> dirty;  // 1 per film tile (row-major) changed since the last upload: only these are copied to the GPU
         std::chrono::steady_clock::time_point loadStarted;
         bool specSaved = false;  // the material's own specular settings, saved before the first change
+        bool specFlagAdded = false;
         float origSpecPower = 1.0f;
         float origSpecScale = 1.0f;
         float lastPower = -1.0f;
@@ -68,6 +71,7 @@ namespace
         double uploadMs = 0;
         // the optional normal map: a second owned texture swapped into the overlay's normal slot (a unique placeholder DDS is loaded there first)
         int normalState = 0;  // 0 off, 1 loading, 2 running
+        DS::Surface::NormalSpace normalSpace = DS::Surface::NormalSpace::None;
         bool normalTried = false;
         int normalReclaims = 0;  // Drench: times another mod replaced our normal map and we took the slot back
         RE::NiPointer<RE::NiSourceTexture> originalNormal;
@@ -166,6 +170,13 @@ namespace
         return lower.empty() || lower.find("default.dds") != std::string::npos;
     }
 
+    // Drench: the engine's stand-in for a texture it has not loaded ("BSShader_DefNormalMap" and the like). Seen on every body and hand overlay slot of
+    // a player (2026-11-25 log: "no free 'Body [Ovl#]' overlay slot", all with path default.dds): the slots were empty, not taken.
+    bool IsEngineDefault(const char* name)
+    {
+        return name && std::string_view(name).starts_with("BSShader_Def");
+    }
+
     // A slot that still shows DripSim's own placeholder: our slot from an earlier run that could not be given back (the body or the overlay went away first,
     // or RaceMenu stored the path in a save). It is ours, so it counts as free; before, each such slot was lost for good (game log 2026-11-12: all 10 body slots taken).
     bool IsOurs(const char* path)
@@ -173,6 +184,55 @@ namespace
         std::string lower = path ? path : "";
         std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return lower.find("drips\\surface_") != std::string::npos || lower.find("drips/surface_") != std::string::npos;  // Drench: textures\Drench\Drips
+    }
+
+    std::string PlaceholderPath(int surface, std::string_view suffix = {})
+    {
+        return std::format("Drench\\Drips\\surface_{}{}.dds", DS::Surface::Name(surface), suffix);
+    }
+
+    bool IsPlaceholder(const RE::NiSourceTexture& texture, int surface, std::string_view suffix = {})
+    {
+        std::string name = texture.name.c_str();
+        std::ranges::transform(name, name.begin(), [](unsigned char c) {
+            return c == '/' ? '\\' : static_cast<char>(std::tolower(c));
+        });
+        auto path = PlaceholderPath(surface, suffix);
+        std::ranges::transform(path, path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return name == path || (name.size() > path.size() && name.ends_with(path) && name[name.size() - path.size() - 1] == '\\');
+    }
+
+    // The overlay slot the drops draw on: the highest free "<Prefix> [Ovl#]" skee made (or nullptr), and the first donor texture seen on the way.
+    // Drench: every slot skee made (skee64.ini iNumOverlays, 27 body slots here), not only 0..9: SlaveTats fills them from 0 up (SL Survival battle wounds took
+    // all ten in a fight and the drops could not start again). The body capture asks the same function (TextureFreeSlot), so the mesh the drops are
+    // simulated on is the very shape they are drawn on: with the capture on Ovl9 and the drawing on Ovl26 a male player's chest showed no drops (2026-11-26).
+    RE::BSGeometry* FindFreeSlot(RE::NiAVObject* root, int surface, RE::NiSourceTexture** donorOut, bool log)
+    {
+        RE::BSGeometry* ours = nullptr;
+        for (int i = kOverlaySlots - 1; i >= 0; --i) {
+            auto* object = root->GetObjectByName(RE::BSFixedString(std::format("{} [Ovl{}]", DS::Surface::Prefix(surface), i)));
+            auto* geometry = object ? object->AsGeometry() : nullptr;
+            auto* material = MaterialOf(geometry);
+            if (!geometry || !material) continue;
+            auto set = material->GetTextureSet();
+            const char* path = set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
+            // the texture the slot really draws: another tool that swaps textures the same way (DripSim / HeavyMagic) keeps the overlay's own (blank) paths in the set,
+            // so the set alone called its slot free; two tools in one slot reloaded each other's material and freed textures still in use (GPU driver crash 2026-11-18)
+            const auto* diffuse = material->diffuseTexture.get();
+            const char* live = diffuse ? diffuse->name.c_str() : nullptr;
+            // Drench: an overlay whose blank texture the engine has not loaded shows its own stand-in ("BSShader_DefNormalMap"): that slot is free too.
+            // It counts only with a blank path in the set (checked below), so a tattoo still loading keeps its slot.
+            const bool liveFree = !live || !*live || IsBlank(live) || IsEngineDefault(live) || IsOurs(live);
+            if (log && !liveFree && IsBlank(path) && DS::LogAllow(std::format("tex-slot-busy-{}-{}", surface, i), 2, 600)) logger::info("Texture {}: '{}' is in use ('{}'); skipped", DS::Surface::Name(surface), geometry->name.c_str(), live);
+            if (liveFree && (IsBlank(path) || IsOurs(path))) {
+                if (!ours && DS::Body::HasSkinData(geometry)) ours = geometry;
+                if (log && IsOurs(path) && DS::LogAllow("tex-reuse-ours", 3, 600)) logger::info("Texture {}: '{}' still has DripSim's placeholder from an earlier run: it is used again", DS::Surface::Name(surface), geometry->name.c_str());
+            } else if (donorOut && DS::Params::Get().donor && !*donorOut && !IsBlank(path) && diffuse && diffuse->rendererTexture && diffuse->rendererTexture->resourceView) {
+                *donorOut = material->diffuseTexture.get();
+                if (log) logger::info("Texture {}: donor texture {}", DS::Surface::Name(surface), path);
+            }
+        }
+        return ours;
     }
 
     // Drench: another mod replaced only the overlay's normal map. Our texture goes off the old object (back to its own), and the
@@ -265,6 +325,10 @@ namespace
             material->specularPower = s.origSpecPower;
             material->specularColorScale = s.origSpecScale;
         }
+        if (lighting && s.specFlagAdded) {
+            lighting->flags.reset(RE::BSShaderProperty::EShaderPropertyFlag::kSpecular);
+            lighting->DoClearRenderPasses();
+        }
         if (material && lighting) {
             if ((s.method == Method::Placeholder || s.normalState != 0) && s.originalSet) {
                 ClearTextures(material);
@@ -321,7 +385,7 @@ namespace
     }
 
     // A second owned texture for the normal slot: the overlay's texture set is reloaded with a unique placeholder normal DDS (diffuse kept as it is), then,
-    // once the engine has loaded it, that texture object's contents are replaced like the diffuse one. Only for model-space-normal overlays.
+    // once the engine has loaded it, that texture object's contents are replaced like the diffuse one.
     void BeginNormalLocked(Slot& s)
     {
         if (s.normalTried || s.normalState != 0 || s.phase != Phase::Running) return;
@@ -330,24 +394,26 @@ namespace
         auto* lighting = s.shape ? s.shape->lightingShaderProp_cast() : nullptr;
         if (!material || !lighting || !s.originalSet) return;
         const bool modelSpace = lighting->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kModelSpaceNormals);
+        s.normalSpace = modelSpace ? DS::Surface::NormalSpace::Model : DS::Surface::NormalSpace::Tangent;
         const char* path = s.originalSet->GetTexturePath(RE::BSTextureSet::Texture::kNormal);
         if (DS::LogAllow("tex-normal-overlay")) logger::info("Texture {}: overlay '{}' normal map '{}', model-space flag {}", DS::Surface::Name(s.surface), s.shape->name.c_str(), path ? path : "-", modelSpace ? "set" : "NOT set");
-        if (!modelSpace) {
-            logger::warn("Texture {}: the overlay is not model-space-normal; the normal map is skipped (it would be read as tangent-space)", DS::Surface::Name(s.surface));
-            return;
-        }
         auto* set = RE::BSShaderTextureSet::Create();
         if (!set) return;
         for (int i = 0; i < 9; ++i) {
             const char* p = s.originalSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(i));
             if (p && *p) set->SetTexturePath(static_cast<RE::BSTextureSet::Texture>(i), p);
         }
-        const std::string placeholder = std::format("Drench\\Drips\\surface_{}_n.dds", DS::Surface::Name(s.surface));
+        // The saved set holds RaceMenu's blank diffuse. Reload the active placeholder alongside the new normal.
+        if (s.method == Method::Placeholder) {
+            const auto activeDiffuse = PlaceholderPath(s.surface);
+            set->SetTexturePath(RE::BSTextureSet::Texture::kDiffuse, activeDiffuse.c_str());
+        }
+        const auto placeholder = PlaceholderPath(s.surface, "_n");
         set->SetTexturePath(RE::BSTextureSet::Texture::kNormal, placeholder.c_str());
         const char* specPath = s.originalSet->GetTexturePath(RE::BSTextureSet::Texture::kSpecular);
         if (DS::LogAllow("tex-spec-overlay")) logger::info("Texture {}: overlay specular map (slot 7) '{}'", DS::Surface::Name(s.surface), specPath && *specPath ? specPath : "-");
-        if (g_specMaps) {
-            const std::string specPlaceholder = std::format("Drench\\Drips\\surface_{}_s.dds", DS::Surface::Name(s.surface));
+        if (modelSpace && g_specMaps) {
+            const auto specPlaceholder = PlaceholderPath(s.surface, "_s");
             set->SetTexturePath(RE::BSTextureSet::Texture::kSpecular, specPlaceholder.c_str());
             if (s.specState == 0) {  // Drench: a normal-map reclaim keeps the running specular map
                 s.originalSpec = material->specularBackLightingTexture;
@@ -360,6 +426,7 @@ namespace
         ClearTextures(material);
         LoadTextureSet(material, set);
         material->diffuseTexture = diffuse;  // ours stays
+        lighting->SetMaterialAlpha(1.0f);
         if (s.specState == 2 && s.sObject) material->specularBackLightingTexture = s.sObject;  // Drench: so does a running specular map
         s.lastPower = -1.0f;                 // the reload may have touched the specular values: apply them again
         s.lastScale = -1.0f;
@@ -373,10 +440,11 @@ namespace
         if (s.normalState != 1) return;
         auto* material = MaterialOf(s.shape.get());
         auto* normal = material ? material->normalTexture.get() : nullptr;
-        if (normal && normal != s.originalNormal.get() && normal->rendererTexture && normal->rendererTexture->resourceView) {
+        if (normal && normal != s.originalNormal.get() && IsPlaceholder(*normal, s.surface, "_n") && normal->rendererTexture && normal->rendererTexture->resourceView) {
             auto* device = RE::BSGraphics::Renderer::GetDevice();
             if (!device) return;
-            std::vector<std::uint32_t> flat(static_cast<std::size_t>(kSize) * kSize, 0xFFFF8080u);  // straight up in the game's model-space encoding
+            const auto flatPixel = s.normalSpace == DS::Surface::NormalSpace::Model ? 0xFFFF8080u : 0x00FF8080u;
+            std::vector<std::uint32_t> flat(static_cast<std::size_t>(kSize) * kSize, flatPixel);
             D3D11_TEXTURE2D_DESC desc{};
             desc.width = kSize;
             desc.height = kSize;
@@ -407,7 +475,8 @@ namespace
             s.nPixels = std::move(flat);
             s.nDirty.assign(static_cast<std::size_t>(kTilesPerSide) * kTilesPerSide, 0);
             s.normalState = 2;
-            if (DS::LogAllow("tex-normal-run")) logger::info("Texture {}: normal map running ({}x{} owned texture)", DS::Surface::Name(s.surface), kSize, kSize);
+            logger::info("Texture {}: {}-space normal map running ({}x{})", DS::Surface::Name(s.surface),
+                s.normalSpace == DS::Surface::NormalSpace::Model ? "model" : "tangent", kSize, kSize);
             return;
         }
         if (std::chrono::duration<double>(std::chrono::steady_clock::now() - s.nStarted).count() > kLoadTimeoutSeconds) {
@@ -422,7 +491,7 @@ namespace
         if (s.specState != 1) return;
         auto* material = MaterialOf(s.shape.get());
         auto* spec = material ? material->specularBackLightingTexture.get() : nullptr;
-        if (spec && spec != s.originalSpec.get() && spec->rendererTexture && spec->rendererTexture->resourceView) {
+        if (spec && spec != s.originalSpec.get() && IsPlaceholder(*spec, s.surface, "_s") && spec->rendererTexture && spec->rendererTexture->resourceView) {
             auto* device = RE::BSGraphics::Renderer::GetDevice();
             if (!device) return;
             std::vector<std::uint32_t> black(static_cast<std::size_t>(kSize) * kSize, 0xFF000000u);
@@ -599,7 +668,7 @@ namespace
         if (s.phase != Phase::Loading) return s.phase == Phase::Running ? 1 : 0;
         auto* material = MaterialOf(s.shape.get());
         auto* diffuse = material ? material->diffuseTexture.get() : nullptr;
-        if (diffuse && diffuse != s.original.get() && diffuse->rendererTexture && diffuse->rendererTexture->resourceView) {
+        if (diffuse && diffuse != s.original.get() && IsPlaceholder(*diffuse, s.surface) && diffuse->rendererTexture && diffuse->rendererTexture->resourceView) {
             s.object.reset(diffuse);
             if (SwapIn(s)) {
                 s.phase = Phase::Running;
@@ -680,6 +749,17 @@ namespace DS::Spike
         }
     }
 
+    // Drench: the shape the drops of this surface draw on (or will draw on): the slot already in use, else the one TextureStart would pick now.
+    RE::BSGeometry* TextureFreeSlot(int surface)
+    {
+        std::scoped_lock lock(g_mutex);
+        auto& s = SlotOf(surface);
+        if (s.phase != Phase::Idle && s.shape) return s.shape.get();
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* root = player && player->Is3DLoaded() ? player->Get3D(false) : nullptr;
+        return root ? FindFreeSlot(root, surface, nullptr, false) : nullptr;
+    }
+
     int TextureStart(int surface, int owner)
     {
         std::scoped_lock lock(g_mutex);
@@ -698,34 +778,15 @@ namespace DS::Spike
             logger::warn("Texture {}: no player 3D or no D3D device", DS::Surface::Name(surface));
             return 0;
         }
-        RE::BSGeometry* ours = nullptr;
         RE::NiSourceTexture* donor = nullptr;
-        for (int i = 9; i >= 0; --i) {
-            auto* object = root->GetObjectByName(RE::BSFixedString(std::format("{} [Ovl{}]", DS::Surface::Prefix(surface), i)));
-            auto* geometry = object ? object->AsGeometry() : nullptr;
-            auto* material = MaterialOf(geometry);
-            if (!geometry || !material || !material->diffuseTexture) continue;
-            auto set = material->GetTextureSet();
-            const char* path = set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
-            // the texture the slot really draws: another tool that swaps textures the same way (DripSim / HeavyMagic) keeps the overlay's own (blank) paths in the set,
-            // so the set alone called its slot free; two tools in one slot reloaded each other's material and freed textures still in use (GPU driver crash 2026-11-18)
-            const char* live = material->diffuseTexture->name.c_str();
-            const bool liveFree = !live || !*live || IsBlank(live) || IsOurs(live);
-            if (!liveFree && IsBlank(path) && DS::LogAllow(std::format("tex-slot-busy-{}-{}", surface, i), 2, 600)) logger::info("Texture {}: '{}' is in use ('{}'); skipped", DS::Surface::Name(surface), geometry->name.c_str(), live);
-            if (liveFree && (IsBlank(path) || IsOurs(path))) {
-                if (!ours) ours = geometry;
-                if (IsOurs(path) && DS::LogAllow("tex-reuse-ours", 3, 600)) logger::info("Texture {}: '{}' still has DripSim's placeholder from an earlier run: it is used again", DS::Surface::Name(surface), geometry->name.c_str());
-            } else if (DS::Params::Get().donor && !donor && !IsBlank(path) && material->diffuseTexture->rendererTexture && material->diffuseTexture->rendererTexture->resourceView) {
-                donor = material->diffuseTexture.get();
-                logger::info("Texture {}: donor texture {}", DS::Surface::Name(surface), path);
-            }
-        }
+        RE::BSGeometry* ours = FindFreeSlot(root, surface, &donor, true);
         if (!ours) {
             if (DS::LogAllow(std::format("tex-no-slot-{}", surface), 2, 600)) {
                 std::string list;  // what each slot shows: tells which other mod holds the slots
-                for (int i = 0; i <= 9; ++i) {
+                for (int i = 0; i < kOverlaySlots; ++i) {
                     auto* object = root->GetObjectByName(RE::BSFixedString(std::format("{} [Ovl{}]", DS::Surface::Prefix(surface), i)));
-                    auto* material = MaterialOf(object ? object->AsGeometry() : nullptr);
+                    if (!object) continue;  // Drench: only the slots skee made
+                    auto* material = MaterialOf(object->AsGeometry());
                     auto set = material ? material->GetTextureSet() : nullptr;
                     const char* path = set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
                     list += std::format("{}{}: {}", list.empty() ? "" : ", ", i, !object ? "(none)" : path && *path ? path : "(no texture)");
@@ -775,7 +836,7 @@ namespace DS::Spike
             const char* path = s.originalSet->GetTexturePath(static_cast<RE::BSTextureSet::Texture>(i));
             if (path && *path) set->SetTexturePath(static_cast<RE::BSTextureSet::Texture>(i), path);
         }
-        const std::string placeholder = std::format("Drench\\Drips\\surface_{}.dds", DS::Surface::Name(surface));
+        const auto placeholder = PlaceholderPath(surface);
         set->SetTexturePath(RE::BSTextureSet::Texture::kDiffuse, placeholder.c_str());
         s.method = Method::Placeholder;
         RE::NiPointer<RE::BSTextureSet> keep(set);
@@ -859,6 +920,13 @@ namespace DS::Spike
     {
         std::scoped_lock lock(g_mutex);
         g_normalMaps = on;
+    }
+
+    DS::Surface::NormalSpace TextureNormalSpace(int surface)
+    {
+        std::scoped_lock lock(g_mutex);
+        const auto& s = SlotOf(surface);
+        return s.phase == Phase::Running && s.normalState == 2 ? s.normalSpace : DS::Surface::NormalSpace::None;
     }
 
     void TextureSetSpecMaps(bool on)
@@ -1012,6 +1080,19 @@ namespace DS::Spike
         if (s.phase != Phase::Running || s.owner != owner) return;
         auto* material = MaterialOf(s.shape.get());
         if (!material) return;
+        if (auto* lighting = s.shape->lightingShaderProp_cast()) {
+            constexpr auto flag = RE::BSShaderProperty::EShaderPropertyFlag::kSpecular;
+            const bool hasDynamicGloss = g_specMaps && (s.specState == 2 || (s.normalState == 2 && s.normalSpace == DS::Surface::NormalSpace::Tangent));
+            if (has && hasDynamicGloss && !lighting->flags.any(flag)) {
+                lighting->flags.set(flag);
+                s.specFlagAdded = true;
+                lighting->DoClearRenderPasses();
+            } else if ((!has || !hasDynamicGloss) && s.specFlagAdded) {
+                lighting->flags.reset(flag);
+                s.specFlagAdded = false;
+                lighting->DoClearRenderPasses();
+            }
+        }
         auto& memory = g_specMemory[static_cast<std::size_t>(surface)];
         if (!s.specSaved) {
             const float nowPower = material->specularPower;

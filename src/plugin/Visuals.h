@@ -26,12 +26,14 @@ namespace Drench::Visuals
 	std::size_t CleanLegacy(RE::Actor* a_actor, bool a_everything);
 
 	bool HasSchlong(RE::Actor* a_actor);
-	// the UV layout of the schlong the actor wears; the wet schlong maps exist for SOS and for LDD's TNG meshes
+	// the UV layout of the schlong the actor wears; the wet schlong maps exist for SOS, for LDD's TNG meshes and for
+	// TNG's own meshes (r / r2 / m / m2 / c share one UV, textured from the SOS VectorPlexus / Smurf Average folders)
 	enum class Layout : std::uint8_t
 	{
 		Other,
 		Sos,
-		LddTng
+		LddTng,
+		StockTng
 	};
 	Layout SchlongLayout(RE::Actor* a_actor);
 

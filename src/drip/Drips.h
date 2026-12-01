@@ -9,9 +9,9 @@ namespace Drench::Drips
 	void OnLoad();
 	// kDataLoaded: settings, hooks, the modes.
 	void OnDataLoaded();
-	// kPreLoadGame / kNewGame: the player's 3D goes away.
+	// kPreLoadGame / kNewGame: the player's 3D goes away; a waiting soak and the stored sweat heat are dropped too.
 	void OnGameChange();
-	// Drench's switches; stops what was switched off.
+	// Any thread. Drench's switches; what was switched off stops (queued to the main thread).
 	void Apply(bool a_drips, bool a_sweat, bool a_water);
 	// Any thread. Drench's sweat this moment, 0..1 (0 = none): the sweat drops follow it.
 	void Sweat(float a_heat);
@@ -19,6 +19,9 @@ namespace Drench::Drips
 	void Soak(float a_strength);
 	// Any thread. The player was dried or the effect stopped by hand: every drop goes at once (queued to the main thread).
 	void Clear();
+	// Any thread. The player wears a towel (Towels mod): no drop mode may start, not even DripSim's own rain under the
+	// open sky; putting one on clears what runs. Taking it off lets the drops start again.
+	void Towel(bool a_worn);
 	// "" while running; else why the drops are off (shown in the menu).
 	const char* Status();
 }

@@ -18,7 +18,7 @@ namespace DS::Params
         bool reloadKey = true;  // F10 re-reads every INI (ReloadKey=0: no key at all, e.g. DripSim AIO, where the MCM writes and reloads the settings)
         bool debugKeys = false;  // Ctrl+H shape dump, Ctrl+Shift+H body dump, Ctrl+Shift+G gravity view (the author's tools)
         bool specMaps = true;  // with NormalMaps: a gloss map in the overlay's specular slot (wet skin shines, dry does not)
-        bool normalMaps = false;  // give the fluid a normal map (needs a model-space overlay); off until it is verified in game
+        bool normalMaps = true;  // give the fluid a dynamic normal map in the overlay's format
         float wetDetail = 0.6f;      // the baked wet-skin detail (DripSim_WetDetail.bin) on sweat on the body: 0 = off, 0.6 = default; more = stronger (duller skin, brighter beads)
         float wetDetailBump = 1.0f;  // its drops as bumps in the normal map (needs NormalMaps): 0 = flat
         float rainDensityRef = 1500.0f;  // precipitation particle density that counts as the heaviest rain (calibrate with the log line Weather: ...)

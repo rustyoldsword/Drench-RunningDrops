@@ -30,8 +30,16 @@ STAGE = ROOT / "dist" / "Drench"
 OUT = ROOT / "dist" / "fomod"
 VERSION = re.search(r'set_version\("([^"]+)"\)', (ROOT / "xmake.lua").read_text(encoding="utf-8")).group(1)
 NAME = "Drench - Wet Skin Framework"
-EDITION = "Running Drops"  # the edition with the embedded DripSim (GPL-3.0-or-later); 1.0.1 without it stays the plain main file
-ARCHIVE = Path.home() / "Desktop" / f"{NAME} {VERSION} - {EDITION}.7z"
+# --edition drops (default): the Running Drops edition, embedded DripSim (GPL-3.0-or-later), an additional main file.
+# --edition plain: the main file without DripSim (MIT). Stage the same edition first: tools\stage.ps1 -Edition <same>.
+PLAIN = "--edition" in sys.argv and sys.argv[sys.argv.index("--edition") + 1] == "plain"
+TITLE = NAME if PLAIN else f"{NAME} - Running Drops"
+EDITION_TEXT = (
+    "This edition has no running drops (they are in the Running Drops edition) and does not need RaceMenu. "
+    "Disable WetFunction NG, Wet Function Redux, OSweat and Dewpoint." if PLAIN else
+    "Running Drops edition: water and sweat drops run down the player's skin (embedded DripSim, GPL-3.0; needs "
+    "RaceMenu and a free body overlay slot). Disable WetFunction NG, Wet Function Redux, OSweat, Dewpoint and DripSim.")
+ARCHIVE = Path.home() / "Desktop" / (f"{NAME} {VERSION}.7z" if PLAIN else f"{NAME} {VERSION} - Running Drops.7z")
 SEVEN_ZIP = next(p for p in (Path(r"C:\Program Files\7-Zip\7z.exe"), Path(r"C:\Program Files (x86)\7-Zip\7z.exe")) if p.exists())
 COMPAT = {Path("WetFunctionNG.esp"), Path("Scripts/WetFunctionNG.pex"), Path("Scripts/Source/WetFunctionNG.psc")}
 MDNM_OPTION = "3BA (CBBE) with Mu Dynamic NormalMap - drops in relief (best)"
@@ -75,7 +83,7 @@ def module_config():
     root = ET.Element("config")
     root.set("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
     root.set("xsi:noNamespaceSchemaLocation", "http://qconsulting.ca/fo3/ModConfig5.0.xsd")
-    ET.SubElement(root, "moduleName").text = f"{NAME} - {EDITION}"
+    ET.SubElement(root, "moduleName").text = TITLE
     ET.SubElement(ET.SubElement(root, "requiredInstallFiles"), "folder", source="core", destination="", priority="0")
     steps = ET.SubElement(root, "installSteps", order="Explicit")
     step = ET.SubElement(steps, "installStep", name="Main mod")
@@ -83,13 +91,12 @@ def module_config():
 
     main = ET.SubElement(groups, "group", name="Main mod", type="SelectAll")
     plugins = ET.SubElement(main, "plugins", order="Explicit")
-    plugin = ET.SubElement(plugins, "plugin", name=f"Drench - Wet Skin Framework {VERSION} - {EDITION}")
+    plugin = ET.SubElement(plugins, "plugin", name=f"{TITLE} {VERSION}")
     ET.SubElement(plugin, "description").text = (
         "Wetness from rain, snow, water, sweat, arousal and sex, written straight into the skin shader: wet maps on "
         "body, hands, feet, head, Goam ears and genitals, female and male, including COTR heads (NPC replacers often "
         "bake them in). Settings in SKSE Menu Framework. Always installed. Pick your female body and UBE below. "
-        "Running Drops edition: water and sweat drops run down the player's skin (embedded DripSim, GPL-3.0; needs "
-        "RaceMenu and a free body overlay slot). Disable WetFunction NG, Wet Function Redux, OSweat, Dewpoint and DripSim.")
+        + EDITION_TEXT)
     ET.SubElement(plugin, "files")  # the files themselves are the required core folder
     ET.SubElement(ET.SubElement(plugin, "typeDescriptor"), "type", name="Required")
 
@@ -155,12 +162,12 @@ def module_config():
 
 def info_xml():
     root = ET.Element("fomod")
-    ET.SubElement(root, "Name").text = f"{NAME} - {EDITION}"
+    ET.SubElement(root, "Name").text = TITLE
     ET.SubElement(root, "Version").text = VERSION
     ET.SubElement(root, "Description").text = (
         "Characters get wet from rain, snow, water, sweat, arousal and sex and dry off gradually. The successor of "
-        "WetFunction NG: wet maps written straight into the skin shader. Running Drops edition: drops run down the player's "
-        "skin (embedded DripSim, needs RaceMenu).")
+        "WetFunction NG: wet maps written straight into the skin shader." + (
+            "" if PLAIN else " Running Drops edition: drops run down the player's skin (embedded DripSim, needs RaceMenu)."))
     ET.SubElement(ET.SubElement(root, "Groups"), "element").text = "SKSE"
     return ET.ElementTree(root)
 

@@ -51,7 +51,6 @@ namespace
         for (auto& h : helpers) h.join();
     }
 
-    bool g_normalsOn = false;
     bool g_specOn = false;
     // the baked wet-skin detail (WetDetail.h) on water films of the body; set every frame from the INI (WetDetail, WetDetailBump), read by the tile threads
     std::atomic<float> g_wetDetail{ 0.0f };
@@ -68,7 +67,9 @@ namespace
         std::array<bool, DS::Film::kMaxLayers> used{};
         std::vector<DS::Film::Layer*> order;  // acquired layers, bottom to top
         std::vector<std::uint32_t> final;
-        std::vector<std::uint32_t> normal;  // the model-space normal map, when some layer wants one
+        std::vector<std::uint32_t> normal;
+        DS::Surface::NormalSpace normalSpace = DS::Surface::NormalSpace::None;
+        bool tangentGloss = false;        // tangent-space materials sample gloss from normal alpha
         std::vector<std::uint32_t> spec;    // the gloss map (SpecMaps), grey
         bool premul = false;              // `final` is premultiplied (the overlay blends that way)
         bool glossComp = false;           // the gloss map makes up for the film's opacity (its spec map runs, normal blend)
@@ -286,12 +287,17 @@ namespace DS::Film
 
     bool Layer::WantsNormals() const
     {
-        return g_normalsOn && m_look.normalStrength > 0.0f;
+        return CanvasOf(m_surface).normalSpace != DS::Surface::NormalSpace::None && m_look.normalStrength > 0.0f;
     }
 
-    void SetNormalMapsEnabled(bool on)
+    void SetNormalSpace(int surface, DS::Surface::NormalSpace space, bool tangentGloss)
     {
-        g_normalsOn = on;
+        auto& c = CanvasOf(surface);
+        if (c.normalSpace == space && c.tangentGloss == tangentGloss) return;
+        c.normalSpace = space;
+        c.tangentGloss = tangentGloss;
+        c.recomposite = true;
+        for (auto* layer : c.order) layer->Rebind(DS::Field::Get(surface).KeepMask().data());
     }
 
     void SetSpecMapsEnabled(bool on)
@@ -413,15 +419,6 @@ namespace DS::Film
         }
         MarkRect(x0, y0, x1, y1, 8);
     }
-
-    // the fake light the film is shaded with: from the upper left of the atlas (x right, y down) and above the skin; h is its half vector with a viewer above the skin
-    constexpr float kLightX = -0.55f * 0.62f;
-    constexpr float kLightY = -0.83f * 0.62f;
-    constexpr float kLightZ = 0.7867f;
-    constexpr float kHalfLen = 0.529f;  // 1 / |light + (0,0,1)|
-    constexpr float kHalfX = kLightX * kHalfLen;
-    constexpr float kHalfY = kLightY * kHalfLen;
-    constexpr float kHalfZ = (kLightZ + 1.0f) * kHalfLen;
 
     void Layer::RenderTile(int tx, int ty)
     {
@@ -670,7 +667,7 @@ namespace DS::Film
                     aBody = std::min(look.bodyAlpha * (1.0f + 1.4f * look.shade * away), 1.0f) * (1.0f - std::exp(-v / look.hole));
                 }
                 const float lap = (hn(x - 1, y, v) + hn(x + 1, y, v) + hn(x, y - 1, v) + hn(x, y + 1, v) - 4.0f * v) * kScaleF * kScaleF;  // < 0 on a bulge (per sim pixel squared)
-                const float glint = std::clamp(-lap * 7.0f, 0.0f, 1.0f) * (0.4f + 0.6f * lit) * look.glint * (look.creamStart <= 0.0f ? 0.3f : 1.0f);  // (water: the sharp highlight comes from the dome shading below)
+                const float glint = look.creamStart > 0.0f ? std::clamp(-lap * 7.0f, 0.0f, 1.0f) * (0.4f + 0.6f * lit) * look.glint : 0.0f;
                 const float facing = (1.0f - look.rimDirection) * (0.45f + 0.55f * lit) + look.rimDirection * (0.05f + 0.95f * lit * lit);  // the crescent facing the light
                 const float rimBase = std::min(std::clamp(gm * (5.0f + (look.filmAlpha > 0.0f ? (look.creamStart > 0.0f ? 3.0f : 10.0f) * std::exp(-4.0f * v) : 0.0f)), 0.0f, 1.0f) * facing * look.rimAlpha, 1.0f) * (0.55f + 0.45f * rimvar);
                 const float rim = 1.0f - (1.0f - rimBase) * (1.0f - std::min(glint * 0.85f, 0.95f));
@@ -682,39 +679,11 @@ namespace DS::Film
                     const float base = hasCore ? look.bodyColor[c] + (look.coreColor[c] - look.bodyColor[c]) * creamMix : look.bodyColor[c];  // the warm glow of the thick cream
                     rgb[c] = (base * mod * (1.0f - 0.6f * look.shade * away) * aBody * (1.0f - rim) + look.rimColor[c] * rim) * inv;
                 }
-                if (look.creamStart <= 0.0f && look.glint > 0.0f) {
-                    // water: a dome whose surface normal follows the thickness slope. Clear in the middle, a soft shadow on the side facing away from the light,
-                    // and one small sharp highlight where the dome mirrors the light (instead of a wide white rim: that read as glitter)
-                    const float nx = -gxv * 1.6f;
-                    const float ny = -gyv * 1.6f;
-                    const float nl = 1.0f / std::sqrt(nx * nx + ny * ny + 1.0f);
-                    const float tilt = std::sqrt(nx * nx + ny * ny) * nl;  // 0 flat .. 1 on edge
-                    const float ndl = (nx * kLightX + ny * kLightY + kLightZ) * nl;
-                    const float ndh = (nx * kHalfX + ny * kHalfY + kHalfZ) * nl;
-                    const float shadow = std::clamp((0.62f - ndl) * 1.3f, 0.0f, 1.0f) * std::min(tilt * 1.6f, 1.0f) * std::min(look.shade * 0.36f, 0.7f);
-                    const float spot = std::clamp(std::pow(std::max(ndh, 0.0f), 70.0f) * look.glint * 1.1f, 0.0f, 1.0f) * std::clamp((v - 0.35f) / 0.4f, 0.0f, 1.0f);  // only a thick bead has the sharp highlight: a thin trail (thickness ~0.4) stays dull, not a white line
-                    const bool clearDrop = look.creamStart < -0.5f;  // a look that asks for a clear drop: no milky brightening of the skin seen through it
-                    const float bounce = std::clamp((0.5f - ndl) * 1.4f, 0.0f, 1.0f) * std::clamp(1.0f - tilt * 2.5f, 0.0f, 1.0f) * std::clamp((v - 0.3f) / 0.4f, 0.0f, 1.0f) * (clearDrop ? 0.04f : 0.16f);  // light focused through the drop: a warm crescent on the far side
-                    float acc[3] = { look.haloColor[0] * filmA, look.haloColor[1] * filmA, look.haloColor[2] * filmA };  // the film under everything else
-                    float aa = filmA;
-                    const auto over = [&](const float colour[3], float alpha) {
-                        for (int c = 0; c < 3; ++c) acc[c] = acc[c] * (1.0f - alpha) + colour[c] * alpha;
-                        aa = aa * (1.0f - alpha) + alpha;
-                    };
-                    const float dark[3] = { 40.0f, 22.0f, 14.0f };  // warm dark: the shadow of a drop on skin is brown, not blue-black
-                    const float lightC[3] = { 255.0f, 205.0f, 160.0f };  // the focused light has the skin's colour
-                    const float white[3] = { 255.0f, 249.0f, 240.0f };  // the light's colour: a very slightly warm white
-                    // the drop as a lens: the skin seen through it is a little brighter and warmer in the middle
-                    const float lens = std::clamp(1.0f - tilt * 2.0f, 0.0f, 1.0f) * std::min(v * 1.2f, 1.0f) * (clearDrop ? 0.015f : 0.16f);  // (was 0.07: on skin the drop body is mostly this brighter warm view of the skin itself)
-                    const float warm[3] = { 255.0f, 226.0f, 200.0f };
-                    over(rgb, a);  // the drop's own body and rim over the film
-                    over(warm, lens);
-                    over(dark, shadow);
-                    over(lightC, bounce);
-                    over(white, spot);
-                    a = aa;
-                    const float inv2 = 1.0f / std::max(a, 1e-4f);
-                    for (int c = 0; c < 3; ++c) rgb[c] = acc[c] * inv2;
+                if (filmA > 0.0f) {
+                    const float under = filmA * (1.0f - a);
+                    const float covered = a + under;
+                    for (int c = 0; c < 3; ++c) rgb[c] = (rgb[c] * a + look.haloColor[c] * under) / covered;
+                    a = covered;
                 }
                 af[at(x, y)] = a;
                 for (int c = 0; c < 3; ++c) rgbF[at(x, y) * 3 + static_cast<std::size_t>(c)] = rgb[c];
@@ -828,7 +797,8 @@ namespace DS::Film
                 // the engine scales the overlay's shine by its opacity (normal blend): the gloss is divided by it here and the material's specular scale is raised by
                 // 1 / kGlossRef (MaterialSpec), so thin wet skin shines as much as a drop (with the premultiplied blend that is already so)
                 const float comp = m_glossComp ? std::min(1.0f, kGlossRef / std::max(aOut, kGlossRef)) : 1.0f;
-                m_gloss[Index(gx, gy)] = static_cast<std::uint8_t>(byte(wet * (0.75f + 0.25f * std::clamp(aF * 4.0f, 0.0f, 1.0f)) * comp * detail * 255.0f));
+                const float beadGloss = std::clamp(aF * 4.0f * look.glint, 0.0f, 1.0f);
+                m_gloss[Index(gx, gy)] = static_cast<std::uint8_t>(byte(wet * (0.65f + 0.35f * beadGloss) * comp * detail * 255.0f));
                 m_pixels[Index(gx, gy)] = (byte(aOut * 255.0f) << 24) | (byte(out[2] * look.brightness) << 16) | (byte(out[1] * look.brightness) << 8) | byte(out[0] * look.brightness);
             }
         }
@@ -856,6 +826,13 @@ namespace DS::Film
 
     // ------------------------------------------------------------------ the normal map of one tile of the final image
     constexpr float kHeightUnits = 0.15f;  // game units of fluid height per unit of thickness (a thick deposit, 1.4, stands about 3 mm proud)
+    float GlossAt(const Canvas& c, std::size_t pixel)
+    {
+        float gloss = 0.0f;
+        for (const auto* layer : c.order) gloss = std::max(gloss, layer->Gloss()[pixel] * layer->Alpha());
+        return gloss;
+    }
+
     void NormalTile(Canvas& c, int surface, int tx, int ty)
     {
         const auto& field = DS::Field::Get(surface);
@@ -873,11 +850,24 @@ namespace DS::Film
                         break;
                     }
                 }
-                float n[3] = { 0.0f, 1.0f, 0.0f };
                 const auto tri = raster.empty() ? -1 : raster[static_cast<std::size_t>(y / kScale) * kSim + static_cast<std::size_t>(x / kScale)];
-                if (tri >= 0 && tris[static_cast<std::size_t>(tri)].valid) {
-                    const auto& td = tris[static_cast<std::size_t>(tri)];
-                    std::memcpy(n, td.n, sizeof n);
+                const auto* td = tri >= 0 && tris[static_cast<std::size_t>(tri)].valid ? &tris[static_cast<std::size_t>(tri)] : nullptr;
+                const auto* slopes = top ? top->Slopes() : nullptr;
+                const float k = top ? top->GetLook().normalStrength * kHeightUnits * (1.0f / 8192.0f) : 0.0f;
+                const float hx = slopes ? slopes[i * 2] * k : 0.0f;
+                const float hy = slopes ? slopes[i * 2 + 1] * k : 0.0f;
+                const auto channel = [&](float v) { return byte((v * 0.5f + 0.5f) * 255.0f); };
+                if (c.normalSpace == DS::Surface::NormalSpace::Tangent) {
+                    const float nx = td ? -hx * td->tangentGradient[0] : 0.0f;
+                    const float ny = td ? -(hx * td->tangentGradient[1] + hy * td->tangentGradient[2]) : 0.0f;
+                    const float nz = 1.0f / std::sqrt(1.0f + nx * nx + ny * ny);
+                    const auto gloss = c.tangentGloss ? byte(GlossAt(c, i)) : 0u;
+                    c.normal[i] = (gloss << 24) | (channel(nz) << 16) | (channel(ny * nz) << 8) | channel(nx * nz);
+                    continue;
+                }
+                float n[3] = { 0.0f, 1.0f, 0.0f };
+                if (td) {
+                    std::memcpy(n, td->n, sizeof n);
                     if (!smooth.empty()) {  // the smooth skin normal instead of the triangle's
                         const auto si = (static_cast<std::size_t>(y / kScale) * kSim + static_cast<std::size_t>(x / kScale)) * 3;
                         const float sx = static_cast<float>(smooth[si]);
@@ -889,13 +879,10 @@ namespace DS::Film
                             n[2] = sz * (1.0f / 16384.0f);
                         }
                     }
-                    if (top && top->Slopes()) {
+                    if (slopes) {
                         // the surface of the fluid is the skin pushed out along its normal by the thickness: its normal leans away from the thickness gradient,
                         // grad H (3D) = H_x * (gradient of the atlas x coordinate) + H_y * (... of y), both known per triangle
-                        const float hx = static_cast<float>(top->Slopes()[i * 2]) * (1.0f / 8192.0f);
-                        const float hy = static_cast<float>(top->Slopes()[i * 2 + 1]) * (1.0f / 8192.0f);
-                        const float k = top->GetLook().normalStrength * kHeightUnits;
-                        for (int m = 0; m < 3; ++m) n[m] -= k * (hx * td.a[m] + hy * td.a[3 + m]);
+                        for (int m = 0; m < 3; ++m) n[m] -= hx * td->a[m] + hy * td->a[3 + m];
                         const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                         if (l > 1e-6f) {
                             for (float& v : n) v /= l;
@@ -903,7 +890,7 @@ namespace DS::Film
                     }
                 }
                 // the game's model-space encoding (measured on the body's own normal map): R = x, G = z, B = y
-                c.normal[i] = (255u << 24) | (byte((n[1] * 0.5f + 0.5f) * 255.0f) << 16) | (byte((n[2] * 0.5f + 0.5f) * 255.0f) << 8) | byte((n[0] * 0.5f + 0.5f) * 255.0f);
+                c.normal[i] = (255u << 24) | (channel(n[1]) << 16) | (channel(n[2]) << 8) | channel(n[0]);
             }
         }
     }
@@ -1050,7 +1037,7 @@ namespace DS::Film
             allTiles = true;
         }
         if (!wantNormals && !c.normal.empty()) c.normal.clear();
-        const bool wantSpec = g_specOn && wantNormals;
+        const bool wantSpec = g_specOn && wantNormals && c.normalSpace == DS::Surface::NormalSpace::Model;
         if (wantSpec && c.spec.empty()) {
             c.spec.assign(c.final.size(), 0xFF000000u);
             allTiles = true;
@@ -1131,9 +1118,7 @@ namespace DS::Film
                 for (int y = ty * kTile; y < (ty + 1) * kTile; ++y) {
                     for (int x = tx * kTile; x < (tx + 1) * kTile; ++x) {
                         const auto i = Index(x, y);
-                        float g = 0.0f;
-                        for (auto* layer : c.order) g = std::max(g, static_cast<float>(layer->Gloss()[i]) * layer->Alpha());
-                        const auto v = byte(g);
+                        const auto v = byte(GlossAt(c, i));
                         c.spec[i] = (255u << 24) | (v << 16) | (v << 8) | v;
                     }
                 }

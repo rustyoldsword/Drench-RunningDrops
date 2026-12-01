@@ -1,4 +1,4 @@
-# Drench - Wet Skin Framework 1.1.0 - Running Drops
+# Drench - Wet Skin Framework 1.2.0 - Running Drops
 
 This is the **Running Drops** edition: Drench with the embedded DripSim, so water and sweat drops run down the
 player's skin. It needs RaceMenu. If you do not want the drops, take the main file of the mod page instead.
@@ -18,7 +18,7 @@ Drench is the successor of WetFunction NG. It is a new mod with its own plugin, 
 - Optional: Mu Dynamic NormalMap, for drops in relief on 3BA bodies.
 - Optional: ConsoleUtil Extended, only for the `drench` console commands.
 - Optional integrations, each found automatically: SexLab P+ / SexLab, OStim Standalone, SexLab Aroused NG /
-  OSL Aroused, Devious Devices NG, Bathing in Skyrim, SunHelm or CC Survival Mode.
+  OSL Aroused, Devious Devices NG, Bathing in Skyrim, SunHelm or CC Survival Mode, Survival Mode Improved, Towels.
 - **RaceMenu is required in this edition**: the running drops are drawn into one free RaceMenu body overlay slot
   (and the hand, feet and face ones). The wet skin itself does not use RaceMenu.
 - Do not install the separate DripSim mod as well: Drench carries it now. With `DripSim.dll` loaded, Drench's
@@ -58,6 +58,14 @@ Wet overrides that WetFunction left in the save are removed from each character 
 - **Wetness** rises from rain and snow, wading and swimming (by how deep the character stands), running,
   fighting, spellcasting, arousal and sex. It falls when the character dries off, faster near campfires,
   fireplaces, braziers and forges. The state goes from dry to sweaty to soaked, and the look changes smoothly.
+- **Rain and snow are water, not sweat:** while the sky wets a character faster than her body sweats, the skin
+  gets drops, never sweat or running sweat drops. A night in the snow leaves her wet with melted snow.
+- **Cold holds sweat back:** in cold air exertion and arousal make less sweat (half in the coldest air by default).
+  With Survival Mode Improved and Survival Mode on, its ambient temperature (region, weather, night) says how cold
+  it is; without it, falling snow counts as cold. Menu: Drench > Sources > Cold.
+- **Towels:** with the Towels mod (Nexus 145113) installed, any of its towels worn (body, waist, shoulder or head)
+  dries the character in about 10 seconds; the running drops go at once. No dependency: without that mod nothing
+  changes. Menu: Drench > Wetness > Towels.
 - **Wet maps on every skin part:** body, hands, feet, head, genitals. Each state has its own map: drops,
   sweat, or both. Head and hand maps are matched to the body map at the neck and the wrists, so no seam shows
   there.
