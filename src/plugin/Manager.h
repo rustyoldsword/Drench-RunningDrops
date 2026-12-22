@@ -15,6 +15,8 @@ namespace Drench
 		void Init();  // kDataLoaded
 		void SetReady(bool a_ready);
 		void OnGameLoaded();
+		// The player's wet maps, loaded while a loading screen is up (see Visuals::Prewarm).
+		void PrewarmPlayer();
 
 		// main thread
 		bool StartManual(RE::Actor* a_actor);

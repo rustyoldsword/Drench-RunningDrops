@@ -3,7 +3,7 @@ set_xmakever("3.0.0")
 includes("lib/CommonLibSSE-NG")
 
 set_project("Drench")
-set_version("1.2.0")
+set_version("1.2.1")
 -- Two editions from one tree: --drips=y (default) = "Running Drops", embeds DripSim, GPL-3.0-or-later;
 -- --drips=n = the plain edition: no DripSim code is compiled or linked (src/plugin/DripsOff.cpp answers the Drips calls), MIT.
 option("drips", function()

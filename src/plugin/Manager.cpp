@@ -90,6 +90,9 @@ namespace Drench
 				if (a_event && !a_event->opening && a_event->menuName == RE::RaceSexMenu::MENU_NAME) {
 					SKSE::GetTaskInterface()->AddTask([]() { Manager::Get().Invalidate(0x14, 200ms); });
 				}
+				if (a_event && a_event->opening && a_event->menuName == RE::LoadingMenu::MENU_NAME) {
+					SKSE::GetTaskInterface()->AddTask([]() { Manager::Get().PrewarmPlayer(); });
+				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
@@ -173,6 +176,16 @@ namespace Drench
 		}
 		_ostimThreads.clear();
 		_sexLabThreads.clear();
+	}
+
+	void Manager::PrewarmPlayer()
+	{
+		const auto& settings = Settings::Get();
+		auto*       player = RE::PlayerCharacter::GetSingleton();
+		if (!_ready || !settings.bPlayerEnabled || !player || Actors::Mode(player) == ActorMode::Excluded) {
+			return;
+		}
+		Visuals::Prewarm(player, settings);
 	}
 
 	void Manager::QueueTick()

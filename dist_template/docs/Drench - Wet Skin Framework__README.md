@@ -1,4 +1,4 @@
-# Drench - Wet Skin Framework 1.2.0 - Running Drops
+# Drench - Wet Skin Framework 1.2.1 - Running Drops
 
 This is the **Running Drops** edition: Drench with the embedded DripSim, so water and sweat drops run down the
 player's skin. It needs RaceMenu. If you do not want the drops, take the main file of the mod page instead.

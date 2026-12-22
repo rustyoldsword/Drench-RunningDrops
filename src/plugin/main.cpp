@@ -88,6 +88,7 @@ namespace
 			}
 			Manager::Get().OnGameLoaded();
 			Manager::Get().SetReady(true);
+			Manager::Get().PrewarmPlayer();
 			if (!Status::conflict.empty()) {
 				RE::SendHUDMessage::ShowHUDMessage(Status::conflict.c_str());
 			}

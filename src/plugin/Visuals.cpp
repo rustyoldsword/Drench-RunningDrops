@@ -5,6 +5,8 @@
 #include "Settings.h"
 #include "Skee.h"
 
+#include <set>
+
 namespace Drench::Visuals
 {
 	namespace
@@ -632,6 +634,44 @@ namespace Drench::Visuals
 			Mdnm::Want(a_actor, detail, BodyNormalPath(a_actor));
 		}
 		Bring(a_actor, plan, a_settings, g_states[id]);
+	}
+
+	std::size_t Prewarm(RE::Actor* a_actor, const Settings& a_settings)
+	{
+		if (!a_actor || !a_actor->Get3D(false)) {
+			return 0;
+		}
+		std::scoped_lock lock(g_lock);
+		const auto       mode = ModeOf(a_actor);
+		const Skin skin{ .mode = mode, .female = IsFemale(a_actor), .schlong = HasSchlong(a_actor),
+			.textures = WantsTextures(mode, Actors::Mode(a_actor), a_settings.iTextureMode) };
+		if (skin.mode == SkinMode::None || skin.mode == SkinMode::Floats || !skin.textures) {
+			return 0;
+		}
+		// every map Apply can ask for this skin: each mix of drops, sweat and pussy, with the schlong
+		std::set<std::string> paths;
+		for (int bits = 1; bits < 8; ++bits) {
+			Look look{ .active = true, .drops = (bits & 1) != 0, .sweat = (bits & 2) != 0, .pussy = (bits & 4) != 0, .schlong = true };
+			for (const auto& want : PlanLook(look, skin, a_settings)) {
+				if (!want.texture.empty() && FileExists(want.texture, false)) {
+					paths.insert(want.texture);
+				} else if (!want.fallback.empty() && FileExists(want.fallback, false)) {
+					paths.insert(want.fallback);
+				}
+			}
+		}
+		std::size_t loaded = 0;
+		const auto       start = std::chrono::steady_clock::now();
+		for (const auto& path : paths) {
+			if (!g_textures.contains(path) && Load(path)) {
+				++loaded;
+			}
+		}
+		if (loaded) {
+			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+			logger::info("{} [{:08X}]: {} wet maps loaded ahead behind the loading screen in {} ms", a_actor->GetName(), a_actor->GetFormID(), loaded, ms);
+		}
+		return loaded;
 	}
 
 	Summary Summarize()

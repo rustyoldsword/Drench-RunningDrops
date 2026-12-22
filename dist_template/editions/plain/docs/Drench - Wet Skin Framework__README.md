@@ -1,4 +1,4 @@
-# Drench - Wet Skin Framework 1.2.0
+# Drench - Wet Skin Framework 1.2.1
 
 Characters get wet from rain, snow, water, sweat, arousal and sex, and dry off gradually. Drench writes the wet look
 straight into the skin shader of body, hands, feet, head, ears and genitals. It needs no RaceMenu, no MCM and no

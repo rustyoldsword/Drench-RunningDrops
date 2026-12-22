@@ -19,6 +19,10 @@ namespace Drench::Visuals
 	// Puts every tracked actor's own values back. Before a save is loaded: the engine may keep a body across the load.
 	void RestoreAll();
 	void Forget(RE::FormID a_actor);
+	// Loads every wet map the actor's skin can ask for, so the first wetting does not load 4K maps on a game
+	// frame. Meant for the player while a loading screen hides the cost; the maps stay loaded, as Apply keeps
+	// them anyway. Returns how many were loaded now.
+	std::size_t Prewarm(RE::Actor* a_actor, const Settings& a_settings);
 
 	// Removes the RaceMenu overrides WetFunction (Redux, NG 1.x, Dewpoint 1.0) left on an actor. a_everything also
 	// drops every specular/glossiness skin override, whoever set it; without it those go only when a WetFunction
